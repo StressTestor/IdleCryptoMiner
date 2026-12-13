@@ -10,9 +10,9 @@ import UIKit
 struct IdleCryptoMinerApp: App {
     init() {
         let selector = UISegmentedControl.appearance()
-        selector.setTitleTextAttributes([.foregroundColor: UIColor.green], for: .normal)
-        selector.setTitleTextAttributes([.foregroundColor: UIColor.black], for: .selected)
-        selector.selectedSegmentTintColor = .green
+        selector.setTitleTextAttributes([.foregroundColor: UIColor(Color.consoleSecondary)], for: .normal)
+        selector.setTitleTextAttributes([.foregroundColor: UIColor(Color.minerBackground)], for: .selected)
+        selector.selectedSegmentTintColor = UIColor(Color.terminalGreen)
     }
 
     var body: some Scene {
@@ -619,6 +619,8 @@ struct GameView: View {
 
     @State private var now = Date()
     @State private var route: LabRoute?
+    @State private var promptReceipt = PromptReceipt()
+    @State private var purchaseReceipt: ModelPurchaseReceipt?
 
     private let ticker = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
 
@@ -635,11 +637,13 @@ struct GameView: View {
                         }
                     }
 
-                    FanButton(reward: store.promptReward(at: now)) {
-                        feedback(.heavy, muted: store.effectsMuted)
-                        store.manualMine(at: now)
+                    PromptConsole(reward: store.promptReward(at: now), receipt: promptReceipt, onTap: sendPrompt)
+
+                    if let model = nextMilestoneModel {
+                        MilestoneShortcut(model: model) {
+                            showModel(model.id, in: scroll)
+                        }
                     }
-                    .padding(.vertical, 8)
 
                     actionButtons
 
@@ -672,7 +676,11 @@ struct GameView: View {
                 .padding(16)
             }
         }
-        .background(Color.minerBackground.ignoresSafeArea())
+        .background {
+            LinearGradient(colors: [.panel, .minerBackground, .minerBackground],
+                           startPoint: .topTrailing, endPoint: .bottomLeading)
+                .ignoresSafeArea()
+        }
         .foregroundStyle(Color.terminalGreen)
         .preferredColorScheme(.dark)
         .onReceive(ticker) { date in
@@ -688,6 +696,10 @@ struct GameView: View {
                 store.suspend()
             }
         }
+        .onChange(of: store.roadmap.runStarted) { _ in
+            promptReceipt = PromptReceipt()
+            purchaseReceipt = nil
+        }
         .sheet(item: $route) { sheet in
             switch sheet {
             case .settings: SettingsView(store: store)
@@ -702,10 +714,44 @@ struct GameView: View {
         focusedModel = id
     }
 
+    private func sendPrompt() {
+        let before = store.hash
+        store.manualMine(at: now)
+        let credited = store.hash - before
+        if credited > 0 {
+            promptReceipt.add(credited, at: ProcessInfo.processInfo.systemUptime)
+        }
+        feedback(.light, muted: store.effectsMuted)
+    }
+
+    private var nextMilestoneModel: OwnedHardware? {
+        let models = store.ownedHardware
+        return models.filter { $0.count > 0 }.min {
+            milestoneProgress($0.count).next - $0.count < milestoneProgress($1.count).next - $1.count
+        } ?? models.first
+    }
+
+    private func buyModel(_ hardware: OwnedHardware, quantity: Int) {
+        let before = store.productionRate(at: now)
+        guard store.buy(hardware, quantity: quantity, at: now) else { return }
+        let newCount = hardware.count + quantity
+        let reached = milestoneProgress(newCount).previous
+        let crossed = reached > milestoneProgress(hardware.count).previous
+        purchaseReceipt = ModelPurchaseReceipt(
+            modelID: hardware.id, rateGain: store.productionRate(at: now) - before,
+            milestone: crossed ? reached : nil, multiplier: milestoneMultiplier(newCount)
+        )
+        feedback(crossed ? .medium : .light, muted: store.effectsMuted)
+    }
+
     private var header: some View {
         VStack(spacing: 8) {
             ViewThatFits(in: .horizontal) {
-                HStack { balance; Spacer(); rates }
+                HStack {
+                    balance.fixedSize(horizontal: true, vertical: false)
+                    Spacer()
+                    rates.fixedSize(horizontal: true, vertical: false)
+                }
                 VStack(alignment: .leading, spacing: 8) { balance; rates }
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
@@ -722,17 +768,24 @@ struct GameView: View {
                 .background(Color.panel, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
             }
         }
+        .padding(14)
+        .background(Color.minerBackground.opacity(0.56), in: RoundedRectangle(cornerRadius: 16))
+        .overlay { RoundedRectangle(cornerRadius: 16).strokeBorder(Color.forkCyan.opacity(0.18)) }
     }
 
     private var balance: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text("AI BUBBLE")
-                .font(.caption.monospaced())
-                .foregroundStyle(.secondary)
+        let amount = formatHash(store.hash)
+        let unit = amount == "1" ? "TOKEN" : "TOKENS"
+        return VStack(alignment: .leading, spacing: 4) {
+            Label("AI BUBBLE", systemImage: "circle.hexagongrid.fill")
+                .font(.caption.monospaced().weight(.semibold))
+                .foregroundStyle(Color.forkCyan)
+                .accessibilityLabel("AI Bubble")
                 .accessibilityAddTraits(.isHeader)
-            Text("\(formatHash(store.hash)) TOKENS")
+            Text("\(amount) \(unit)")
                 .accessibilityIdentifier("tokenBalance")
                 .font(.largeTitle.monospaced().bold())
+                .monospacedDigit()
         }
     }
 
@@ -752,20 +805,23 @@ struct GameView: View {
         VStack(spacing: 10) {
             let boostActive = store.isBoostActive(at: now)
             let cooldown = store.cooldownRemaining(at: now)
+            let title = boostTitle(active: boostActive, cooldown: cooldown)
             Button {
                 if store.activateBoost(at: now) {
                     feedback(.medium, muted: store.effectsMuted)
                 }
             } label: {
-                Text(boostTitle(active: boostActive, cooldown: cooldown))
+                Label(title, systemImage: boostActive ? "bolt.fill" : cooldown > 0 ? "timer" : "bolt")
                     .font(.headline.monospaced())
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 10)
                     .frame(minHeight: 50)
                     .multilineTextAlignment(.center)
             }
-            .buttonStyle(FilledTerminalButtonStyle(color: .terminalGreen, disabled: boostActive || cooldown > 0))
+            .buttonStyle(FilledTerminalButtonStyle(color: boostActive ? .milestoneAmber : .terminalGreen,
+                                                  disabled: boostActive || cooldown > 0))
             .disabled(boostActive || cooldown > 0)
+            .accessibilityLabel(title)
             .accessibilityIdentifier("hypeCycle")
 
             Button {
@@ -813,14 +869,13 @@ struct GameView: View {
                     cost: cost,
                     rate: store.modelRate(hardware),
                     buyLabel: bulk == 0 ? (quantity > 0 ? "Max (\(quantity)) " : "Max ") : "",
-                    maxQuantity: bulk == 0 ? quantity : nil
+                    maxQuantity: bulk == 0 ? quantity : nil,
+                    focus: $focusedModel,
+                    receipt: purchaseReceipt?.modelID == hardware.id ? purchaseReceipt : nil
                 ) {
-                    if store.buy(hardware, quantity: quantity, at: now) {
-                        feedback(.light, muted: store.effectsMuted)
-                    }
+                    buyModel(hardware, quantity: quantity)
                 }
                 .id(hardware.id)
-                .accessibilityFocused($focusedModel, equals: hardware.id)
             }
         }
     }
@@ -836,56 +891,6 @@ struct GameView: View {
     }
 }
 
-struct FanButton: View {
-    let reward: Decimal
-    let onTap: () -> Void
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var pressed = false
-
-    var body: some View {
-        Button {
-            if !reduceMotion {
-                withAnimation(.easeOut(duration: 0.1)) {
-                    pressed = true
-                }
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) {
-                    withAnimation(.spring(response: 0.25, dampingFraction: 0.55)) {
-                        pressed = false
-                    }
-                }
-            }
-            onTap()
-        } label: {
-            ZStack {
-                Circle()
-                    .stroke(Color.panelBright, lineWidth: 6)
-                    .background(Circle().fill(Color.panel))
-                Circle()
-                    .stroke(Color.terminalGreen, lineWidth: 2)
-                    .padding(14)
-
-                Image(systemName: "bubble.left")
-                    .font(.system(size: 145, weight: .ultraLight))
-                    .foregroundStyle(Color.terminalGreen)
-                VStack(spacing: 3) {
-                    Text("Prompt").font(.title2.monospaced().bold())
-                    Text("+\(readableTokens(reward))").font(.caption.monospaced())
-                }
-                .foregroundStyle(Color.terminalGreen)
-                .padding(8)
-                .background(Color.panel, in: RoundedRectangle(cornerRadius: 8))
-            }
-            .frame(width: 210, height: 210)
-            .scaleEffect(pressed ? 0.95 : 1)
-            .contentShape(Circle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel("Prompt")
-        .accessibilityIdentifier("prompt")
-        .accessibilityHint("Earns \(readableTokens(reward)) Tokens")
-    }
-}
-
 struct HardwareRow: View {
     let hardware: OwnedHardware
     let canAfford: Bool
@@ -893,48 +898,84 @@ struct HardwareRow: View {
     let rate: Decimal
     let buyLabel: String
     let maxQuantity: Int?
+    let focus: AccessibilityFocusState<String?>.Binding
+    let receipt: ModelPurchaseReceipt?
     let onBuy: () -> Void
 
     var body: some View {
-        Button(action: onBuy) {
-            HStack(spacing: 12) {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(hardware.name)
-                        .font(.body.monospaced().weight(.semibold))
-                        .foregroundStyle(.white)
-                    Text(hardware.count == 0
-                         ? "+\(readableTokens(hardware.baseRate)) Tokens/sec · base rate"
-                         : "\(readableTokens(rate)) Tokens/sec · model rate")
-                        .font(.caption.monospaced())
-                        .foregroundStyle(.secondary)
-                    Text("Owned: \(hardware.count)")
-                        .font(.caption.monospaced())
-                        .foregroundStyle(Color.terminalGreen)
-                    let progress = milestoneProgress(hardware.count)
-                    Text("\(hardware.count)/\(progress.next) · next x\(progress.factor) · x\(formatHash(milestoneMultiplier(hardware.count)))")
-                        .font(.caption.monospaced())
-                    ProgressView(value: Double(hardware.count - progress.previous), total: Double(progress.next - progress.previous))
-                        .accessibilityIdentifier("milestone.\(hardware.id)")
+        VStack(alignment: .leading, spacing: 10) {
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 12) {
+                    stats
+                    Spacer(minLength: 0)
+                    buyButton
                 }
-
-                Spacer()
-
-                Text(buyLabel + formatHash(cost))
-                    .font(.body.monospaced().bold())
-                    .foregroundStyle(canAfford ? Color.terminalGreen : Color.secondary)
+                VStack(alignment: .leading, spacing: 10) {
+                    stats
+                    buyButton
+                }
             }
-            .padding(14)
-            .background(Color.panel, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-            .overlay {
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .stroke(canAfford ? Color.terminalGreen.opacity(0.4) : Color.clear, lineWidth: 1)
+            if let receipt {
+                PurchaseReceiptView(receipt: receipt)
             }
         }
-        .buttonStyle(.plain)
+        .padding(14)
+        .background(Color.panel, in: RoundedRectangle(cornerRadius: 14))
+        .overlay {
+            RoundedRectangle(cornerRadius: 14).strokeBorder(Color.forkCyan.opacity(0.18))
+                .allowsHitTesting(false)
+        }
+    }
+
+    private var stats: some View {
+        let goal = milestoneProgress(hardware.count)
+        return VStack(alignment: .leading, spacing: 5) {
+            Text(hardware.name)
+                .font(.body.monospaced().weight(.semibold))
+                .foregroundStyle(.white)
+            Text(hardware.count == 0
+                 ? "+\(readableTokens(hardware.baseRate)) Tokens/sec · base rate"
+                 : "\(readableTokens(rate)) Tokens/sec · model rate")
+                .font(.caption.monospaced())
+                .foregroundStyle(Color.consoleSecondary)
+            Text("Owned: \(hardware.count) · \(hardware.count)/\(goal.next)")
+                .font(.caption.monospaced())
+                .foregroundStyle(Color.forkCyan)
+            ProgressView(value: Double(hardware.count - goal.previous), total: Double(goal.next - goal.previous))
+                .tint(.forkCyan)
+                .accessibilityHidden(true)
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("modelStats.\(hardware.id)")
+        .accessibilityFocused(focus, equals: hardware.id)
+    }
+
+    private var buyButton: some View {
+        Button(action: onBuy) {
+            VStack(spacing: 4) {
+                Label(canAfford ? "Buy" : "Can't buy", systemImage: canAfford ? "plus" : "lock.fill")
+                    .font(.caption.monospaced().weight(.semibold))
+                Text(buyLabel + formatHash(cost))
+                    .font(.footnote.monospaced().bold())
+            }
+            .multilineTextAlignment(.center)
+            .foregroundStyle(canAfford ? Color.minerBackground : Color.consoleSecondary)
+            .padding(8)
+            .frame(minWidth: 82, minHeight: 44)
+            .background(canAfford ? Color.terminalGreen : Color.minerBackground,
+                        in: RoundedRectangle(cornerRadius: 10))
+        }
+        .buttonStyle(ShopBuyButtonStyle())
         .disabled(!canAfford)
-        .accessibilityLabel("\(hardware.name), \(maxQuantity.map { "Max quantity \($0), " } ?? "")cost \(formatHash(cost)), owned \(hardware.count)")
+        .accessibilityLabel("Buy \(hardware.name), \(maxQuantity.map { "Max quantity \($0), " } ?? "")cost \(formatHash(cost)), owned \(hardware.count)")
         .accessibilityValue("\(hardware.count)/\(milestoneProgress(hardware.count).next), next x\(milestoneProgress(hardware.count).factor), multiplier x\(formatHash(milestoneMultiplier(hardware.count)))")
         .accessibilityIdentifier("model.\(hardware.id)")
+    }
+}
+
+private struct ShopBuyButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label.opacity(configuration.isPressed ? 0.82 : 1)
     }
 }
 
@@ -1002,11 +1043,13 @@ struct FilledTerminalButtonStyle: ButtonStyle {
 }
 
 extension Color {
-    static let terminalGreen = Color(red: 0.0, green: 1.0, blue: 0.0)
-    static let minerBackground = Color(red: 0.02, green: 0.02, blue: 0.02)
-    static let panel = Color(red: 0.06, green: 0.06, blue: 0.06)
-    static let panelBright = Color(red: 0.16, green: 0.16, blue: 0.16)
-    static let forkCyan = Color(red: 0.0, green: 0.75, blue: 1.0)
+    static let terminalGreen = Color(red: 117/255, green: 245/255, blue: 196/255)
+    static let minerBackground = Color(red: 11/255, green: 16/255, blue: 32/255)
+    static let panel = Color(red: 25/255, green: 22/255, blue: 55/255)
+    static let panelBright = Color(red: 43/255, green: 41/255, blue: 75/255)
+    static let forkCyan = Color(red: 104/255, green: 216/255, blue: 255/255)
+    static let milestoneAmber = Color(red: 255/255, green: 198/255, blue: 110/255)
+    static let consoleSecondary = Color(red: 205/255, green: 211/255, blue: 232/255)
 }
 
 func d(_ value: String) -> Decimal {

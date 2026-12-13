@@ -25,7 +25,41 @@ final class GameUITests: XCTestCase {
         launch()
         XCTAssertEqual(app.staticTexts["tokenBalance"].label, "0 TOKENS")
         app.buttons["prompt"].tap()
-        XCTAssertEqual(app.staticTexts["tokenBalance"].label, "1 TOKENS")
+        XCTAssertEqual(app.staticTexts["tokenBalance"].label, "1 TOKEN")
+        XCTAssertEqual(app.staticTexts["promptReceipt"].label, "+1 Token")
+    }
+
+    func testMilestoneShortcutAndPurchaseReceipts() {
+        launch(seed: true)
+        let goal = app.buttons["nextMilestone"]
+        XCTAssertEqual(goal.label, "Next milestone: ChatGTP-2")
+        XCTAssertEqual(goal.value as? String, "0 of 10, 10 more for 2 times model output")
+        goal.tap()
+
+        let buy = app.buttons["model.cpu"]
+        XCTAssertTrue(buy.isHittable)
+        buy.tap()
+        let gain = app.descendants(matching: .any)["purchaseGain"].firstMatch
+        XCTAssertEqual(gain.label, "Purchase added 0.1 Tokens per second")
+        XCTAssertFalse(app.staticTexts["milestoneHeadline"].exists)
+
+        let selector = app.segmentedControls["bulkSelector"]
+        for _ in 0..<4 where !selector.isHittable { app.swipeDown() }
+        selector.buttons["x10"].tap()
+        reveal(buy)
+        buy.tap()
+        XCTAssertEqual(gain.label, "Purchase added 2.1 Tokens per second")
+        XCTAssertEqual(app.staticTexts["milestoneHeadline"].label, "Lab bulletin: GPUs request a corner office")
+    }
+
+    func testUnaffordableModelRetainsAccessibleStats() {
+        launch()
+        app.buttons["nextMilestone"].tap()
+        let stats = app.descendants(matching: .any)["modelStats.cpu"].firstMatch
+        XCTAssertTrue(stats.isHittable)
+        XCTAssertTrue(stats.label.contains("Tokens/sec"))
+        XCTAssertTrue(stats.label.contains("0/10"))
+        XCTAssertFalse(app.buttons["model.cpu"].isEnabled)
     }
 
     func testBulkBuyAndPreview() {
@@ -86,6 +120,23 @@ final class GameUITests: XCTestCase {
         expectation(for: NSPredicate(format: "label != %@", initial), evaluatedWith: boost)
         waitForExpectations(timeout: 5)
         XCTAssertFalse(boost.isEnabled)
+    }
+
+    func testWelcomeCardCanBeDismissed() {
+        launch(seed: true)
+        let buy = app.buttons["model.gpu1"]
+        reveal(buy)
+        buy.tap()
+        XCTAssertTrue(buy.label.contains("owned 1"))
+        app.terminate()
+        app.launchArguments = ["--uitesting", "--offline-save"]
+        app.launch()
+        let dismiss = app.buttons["dismissWelcome"]
+        XCTAssertTrue(dismiss.waitForExistence(timeout: 5))
+        XCTAssertEqual(dismiss.label, "Dismiss welcome-back card")
+        dismiss.tap()
+        XCTAssertFalse(app.staticTexts["offlineAmount"].exists)
+        XCTAssertTrue(app.buttons["prompt"].isHittable)
     }
 
     func testFundingRound() {

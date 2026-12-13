@@ -16,7 +16,7 @@ struct WelcomeCard: View {
                 .font(.headline)
                 .accessibilityIdentifier("offlineAmount")
             Text("\(welcome.target - welcome.model.count) more \(welcome.model.name) to reach ×\(welcome.multiplier) production at \(welcome.target) owned.")
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Color.consoleSecondary)
             ViewThatFits(in: .horizontal) {
                 HStack { actions }
                 VStack(alignment: .leading) { actions }
@@ -27,10 +27,15 @@ struct WelcomeCard: View {
     }
 
     @ViewBuilder private var actions: some View {
-        Button("View Model", action: openModel)
-            .accessibilityIdentifier("welcomeModel")
-        Button("Dismiss", action: dismiss)
-            .accessibilityIdentifier("dismissWelcome")
+        Button(action: openModel) {
+            Text("View Model").frame(minHeight: 44)
+        }
+        .accessibilityIdentifier("welcomeModel")
+        Button(action: dismiss) {
+            Text("Dismiss").frame(minHeight: 44)
+        }
+        .accessibilityLabel("Dismiss welcome-back card")
+        .accessibilityIdentifier("dismissWelcome")
     }
 }
 
@@ -58,7 +63,7 @@ struct DemoDayCard: View {
     var body: some View {
         LabCard(title: "Demo Day · \(step) of 3", icon: "sparkles.tv") {
             Text(headline).font(.headline)
-            Text(instruction).foregroundStyle(.secondary)
+            Text(instruction).foregroundStyle(Color.consoleSecondary)
             ViewThatFits(in: .horizontal) {
                 HStack { actions }
                 VStack(alignment: .leading) { actions }
