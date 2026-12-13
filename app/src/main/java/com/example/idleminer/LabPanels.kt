@@ -41,7 +41,7 @@ internal fun FundingDialog(lab: SaveData, onClose: () -> Unit, onFund: (Mandate,
     LabDialog("Funding Round", onClose, confirm = {
         Button(onClick = { onFund(choice, research) }, enabled = gain > 0) { Text("Start Funding Round") }
     }) {
-        Text("Bank $gain VC Billions for a total ×${exactTokens(prestigeMultiplier(lab.prestigeCoins + gain))} production from VC.")
+        Text("Bank ${vcBillions(gain)} for a total ×${exactTokens(prestigeMultiplier(lab.prestigeCoins + gain))} production from VC.")
         Text("This resets Tokens, models, Contracts, and Hype Cycle. Your Pitch Deck and Ops settings stay.")
         Text("Investor Mandate", style = MaterialTheme.typography.titleSmall)
         Text("Pick one for the next run. Change it at another Funding Round at no VC cost.")
@@ -81,7 +81,7 @@ private fun duration(seconds: Long?): String = when {
 @Composable
 internal fun FundingRecapDialog(recap: FundingRecap, onClose: () -> Unit) {
     LabDialog("Funding Recap", onClose) {
-        Text("+${recap.gained} VC Billions banked. You now have ${recap.totalCoins}.")
+        Text("+${vcBillions(recap.gained)} banked. You now have ${vcBillions(recap.totalCoins)}.")
         Text("Total VC multiplier: ×${exactTokens(prestigeMultiplier(recap.totalCoins))}")
         Text("Mandate: ${recap.mandate.title}")
         HorizontalDivider()

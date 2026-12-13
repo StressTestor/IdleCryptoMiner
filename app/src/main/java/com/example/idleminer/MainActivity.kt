@@ -331,7 +331,7 @@ fun GameScreen(viewModel: GameViewModel) {
 
         if (prestigeCoins > 0) {
             Text(
-                text = "VC x${multiplier.setScale(2, java.math.RoundingMode.HALF_UP).toPlainString()} ($prestigeCoins VC Billions)",
+                text = "VC ×${multiplier.setScale(2, java.math.RoundingMode.HALF_UP).toPlainString()} (${vcBillions(prestigeCoins)})",
                 fontSize = 14.sp,
                 color = ForkCyan
             )
@@ -421,7 +421,8 @@ fun GameScreen(viewModel: GameViewModel) {
 
         Spacer(modifier = Modifier.height(16.dp))
 
-        Text(prestigePreview(runEarned), color = ForkCyan, modifier = Modifier.testTag("fundingPreview"))
+        Text(prestigePreview(runEarned, hasFunded = lab.researchUnlocked), color = ForkCyan,
+            modifier = Modifier.testTag("fundingPreview"))
         OutlinedButton(onClick = { showContracts = true }, modifier = Modifier.fillMaxWidth()) {
             Text("Compute Contracts")
         }

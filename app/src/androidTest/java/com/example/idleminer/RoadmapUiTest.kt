@@ -83,16 +83,19 @@ class RoadmapUiTest {
     }
 
     @Test fun fundingCarriesTheChosenMandateAndShowsTheActualRecap() {
-        seed(counts = "cpu:10", runEarned = "1000000", vc = 2)
+        seed(counts = "cpu:10", runEarned = "1000000")
         withGame {
             ui.onNodeWithText("FUNDING ROUND (+1)").performScrollTo().performClick()
             tap("Lean Compute")
             ui.onNodeWithText("Start Funding Round").performClick()
             ui.onNodeWithText("Funding Recap").assertIsDisplayed()
-            ui.onNodeWithText("+1 VC Billions banked. You now have 3.").assertIsDisplayed()
+            ui.onNodeWithText("+1 VC Billion banked. You now have 1 VC Billion.").assertIsDisplayed()
             ui.onNodeWithText("Mandate: Lean Compute").assertIsDisplayed()
             ui.onNodeWithText("Close").performClick()
             ui.onNodeWithText("Lean Compute").performScrollTo().assertIsDisplayed()
+            ui.onNodeWithText("VC ×1.10 (1 VC Billion)").assertIsDisplayed()
+            ui.onNodeWithTag("fundingPreview").performScrollTo()
+                .assertTextEquals("1.00M run Tokens to your next VC Billion")
         }
     }
 

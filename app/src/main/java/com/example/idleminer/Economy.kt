@@ -97,10 +97,16 @@ fun nextPrestigeThreshold(earned: Big): Big {
     return next.multiply(next).multiply(big(PRESTIGE_THRESHOLD))
 }
 
-fun prestigePreview(earned: Big): String {
+fun vcBillions(coins: Long): String = "$coins VC ${if (coins == 1L) "Billion" else "Billions"}"
+
+fun prestigePreview(earned: Big, hasFunded: Boolean = false): String {
     val coins = prestigeCoinsFor(earned)
-    if (coins == 0L) return "${formatBig(big(PRESTIGE_THRESHOLD).subtract(earned).max(BigDecimal.ZERO))} run Tokens to your first VC Billion"
-    return "Pivot now: +$coins VC Billions (+${big(coins).multiply(big(10)).toPlainString()}%)\n" +
+    if (coins == 0L) {
+        val remaining = big(PRESTIGE_THRESHOLD).subtract(earned).max(BigDecimal.ZERO)
+        val goal = if (hasFunded) "next" else "first"
+        return "${formatBig(remaining)} run Tokens to your $goal VC Billion"
+    }
+    return "Pivot now: +${vcBillions(coins)} (+${big(coins).multiply(big(10)).toPlainString()}%)\n" +
         "Next VC Billion in ${formatBig(nextPrestigeThreshold(earned).subtract(earned).max(BigDecimal.ZERO))} run Tokens"
 }
 
