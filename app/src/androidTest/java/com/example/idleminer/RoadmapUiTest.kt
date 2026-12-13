@@ -50,6 +50,9 @@ class RoadmapUiTest {
     @Test fun freshPromptsCombineAndDemoDayJumpsToTheFirstModel() {
         seed(tokens = "0")
         withGame {
+            ui.onNodeWithText("Rack 01 · Standby").assertIsDisplayed()
+            ui.onNodeWithTag("rackRate").assertTextEquals("0 Tokens/sec")
+            ui.onNodeWithTag("bank02").assertDoesNotExist()
             ui.mainClock.autoAdvance = false
             try {
                 ui.onNodeWithTag("promptReactor").performTouchInput {
@@ -74,6 +77,25 @@ class RoadmapUiTest {
                 .assertIsDisplayed()
             ui.onNodeWithTag("nextMilestone").performScrollTo().assertIsDisplayed()
             ui.onNodeWithText("9 more for ×2 model production").assertIsDisplayed()
+            ui.onNodeWithText("Rack 01 · Online").performScrollTo().assertIsDisplayed()
+            ui.onNodeWithTag("rackRate").assertTextEquals("0.1 Tokens/sec")
+            ui.onNodeWithText("1/10 models for Bank 02").assertIsDisplayed()
+        }
+    }
+
+    @Test fun aMixedFleetPowersBankTwoAndRestoresItAfterRelaunch() {
+        seed(tokens = "1000", counts = "cpu:9")
+        withGame {
+            ui.onNodeWithText("9/10 models for Bank 02").performScrollTo().assertIsDisplayed()
+            ui.onNodeWithTag("bank02").assertDoesNotExist()
+            ui.onNodeWithTag("model.gpu1").performScrollTo().performClick()
+            ui.onNodeWithTag("bank02").performScrollTo().assertTextEquals("Bank 02 · Online")
+            ui.onNodeWithText("ChatGTP-2 · 9/10 owned").performScrollTo().assertIsDisplayed()
+            ui.onNodeWithText("Lab bulletin: GPUs request a corner office").assertDoesNotExist()
+        }
+        withGame {
+            ui.onNodeWithTag("bank02").performScrollTo().assertIsDisplayed()
+            ui.onNodeWithText("ChatGTP-2 · 9/10 owned").assertIsDisplayed()
         }
     }
 

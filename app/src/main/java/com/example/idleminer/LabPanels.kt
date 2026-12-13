@@ -19,10 +19,13 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
@@ -43,7 +46,31 @@ internal fun displayRate(value: Big): String = when {
 }
 
 @Composable
-internal fun PromptReactor(perPrompt: Big, onPrompt: () -> Big) {
+internal fun PromptStation(
+    perPrompt: Big,
+    modelsOwned: Long,
+    rate: Big,
+    target: ModelTarget?,
+    onShowModel: (String) -> Unit,
+    onPrompt: () -> Big,
+) {
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        if (maxWidth >= 326.dp && LocalDensity.current.fontScale <= 1.25f) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                PromptReactor(perPrompt, onPrompt, Modifier.width(148.dp))
+                RackPanel(modelsOwned, rate, target, onShowModel, Modifier.weight(1f))
+            }
+        } else {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                PromptReactor(perPrompt, onPrompt)
+                RackPanel(modelsOwned, rate, target, onShowModel)
+            }
+        }
+    }
+}
+
+@Composable
+private fun PromptReactor(perPrompt: Big, onPrompt: () -> Big, modifier: Modifier = Modifier) {
     var receipt by remember { mutableStateOf(big(0)) }
     var pulse by remember { mutableIntStateOf(0) }
     LaunchedEffect(pulse) {
@@ -53,7 +80,7 @@ internal fun PromptReactor(perPrompt: Big, onPrompt: () -> Big) {
         }
     }
     Column(
-        modifier = Modifier.fillMaxWidth()
+        modifier = modifier.fillMaxWidth()
             .background(Brush.verticalGradient(listOf(LabViolet, DarkBackground)), RoundedCornerShape(24.dp))
             .border(1.dp, LabViolet.copy(alpha = 0.8f), RoundedCornerShape(24.dp))
             .padding(vertical = 14.dp, horizontal = 12.dp),
@@ -99,12 +126,68 @@ internal fun PromptReactor(perPrompt: Big, onPrompt: () -> Big) {
 }
 
 @Composable
-internal fun NextMilestoneCard(target: ModelTarget, onShowModel: () -> Unit) {
+private fun RackPanel(
+    modelsOwned: Long,
+    rate: Big,
+    target: ModelTarget?,
+    onShowModel: (String) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val online = modelsOwned > 0
+    val secondBank = modelsOwned >= 10
+    Surface(
+        modifier.fillMaxWidth().testTag("rack"),
+        shape = RoundedCornerShape(18.dp),
+        color = LabViolet,
+        border = BorderStroke(1.dp, if (online) NeonGreen.copy(alpha = 0.4f) else LabMuted.copy(alpha = 0.35f)),
+    ) {
+        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(if (online) "Rack 01 · Online" else "Rack 01 · Standby",
+                color = if (online) NeonGreen else LabMuted, fontWeight = FontWeight.Bold)
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                RackBank(if (online) NeonGreen else LabMuted.copy(alpha = 0.4f), Modifier.weight(1f))
+                if (secondBank) RackBank(LabAmber, Modifier.weight(1f))
+            }
+            if (secondBank) Text("Bank 02 · Online", color = LabAmber,
+                style = MaterialTheme.typography.labelMedium, modifier = Modifier.testTag("bank02"))
+            Text("${displayRate(rate)} Tokens/sec", color = LabText, fontWeight = FontWeight.Bold,
+                modifier = Modifier.testTag("rackRate"))
+            if (!online) {
+                Text("Train your first model to power up.", color = LabMuted)
+            } else if (!secondBank) {
+                Text("${modelsOwned}/10 models for Bank 02", color = LabMuted,
+                    style = MaterialTheme.typography.labelMedium)
+            }
+            target?.let { RackTarget(it) { onShowModel(it.model.id) } }
+        }
+    }
+}
+
+@Composable
+private fun RackBank(accent: Color, modifier: Modifier) {
+    Canvas(modifier.height(35.dp).clip(RoundedCornerShape(7.dp)).background(DarkBackground)) {
+        val inset = 7.dp.toPx()
+        val rowHeight = 4.dp.toPx()
+        val light = 2.dp.toPx()
+        repeat(3) { row ->
+            val y = size.height * (row + 1) / 4
+            drawRoundRect(accent.copy(alpha = 0.20f),
+                topLeft = Offset(inset, y - rowHeight / 2),
+                size = Size((size.width - inset * 2).coerceAtLeast(0f), rowHeight),
+                cornerRadius = CornerRadius(rowHeight / 2))
+            drawCircle(accent, radius = light, center = Offset(size.width - inset - light, y))
+        }
+    }
+}
+
+@Composable
+private fun RackTarget(target: ModelTarget, onShowModel: () -> Unit) {
     val (model, milestone) = target
     if (milestone.next <= model.count) return
     val remaining = milestone.next - model.count
     val multiplier = formatBig(milestoneMultiplier(milestone.next))
-    LabCard("Next milestone", Modifier.testTag("nextMilestone")) {
+    Column(Modifier.testTag("nextMilestone"), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text("Next milestone", color = ForkCyan, style = MaterialTheme.typography.labelMedium)
         Text("${model.name} · ${model.count}/${milestone.next} owned", color = LabText)
         Text("$remaining more for ×$multiplier model production", color = LabMuted)
         LinearProgressIndicator(

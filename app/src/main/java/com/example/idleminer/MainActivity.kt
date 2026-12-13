@@ -332,11 +332,6 @@ fun GameScreen(viewModel: GameViewModel) {
             )
 
             val rate = lab.production().multiply(if (now < boostEndTime) big(BOOST_MULTIPLIER) else big(1), MC)
-            Text(
-                text = "+${displayRate(rate)} Tokens/sec",
-                fontSize = 16.sp,
-                color = Color.LightGray
-            )
 
             if (prestigeCoins > 0) {
                 Text(
@@ -359,14 +354,16 @@ fun GameScreen(viewModel: GameViewModel) {
 
             Spacer(modifier = Modifier.height(12.dp))
 
-            PromptReactor(lab.promptValue(now < boostEndTime)) {
+            PromptStation(
+                perPrompt = lab.promptValue(now < boostEndTime),
+                modelsOwned = upgrades.sumOf { it.count.toLong() },
+                rate = rate,
+                target = nextTarget,
+                onShowModel = { destination = modelAnchors.getValue(it) },
+            ) {
                 haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                 sound.tap()
                 viewModel.onManualMine()
-            }
-
-            nextTarget?.let { target ->
-                NextMilestoneCard(target) { destination = modelAnchors.getValue(target.model.id) }
             }
 
             if (lab.demo < DemoDay.COMPLETE) {
