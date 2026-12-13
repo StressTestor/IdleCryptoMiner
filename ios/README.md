@@ -5,14 +5,18 @@ app.
 
 ## What is included
 
-- single-screen SwiftUI game UI
+- SwiftUI main lab and Lab Desk
 - tap-to-prompt chat button
 - eight passive parody model tiers
 - free 2x Hype Cycle boost with cooldown
 - Funding Round VC Billions
 - offline earnings capped at 8 hours
 - local-only save data via `UserDefaults`
-- reset progress and sound/haptics toggle
+- a welcome-back card and skippable Demo Day onboarding
+- Compute Contracts, Investor Mandates, Ops Crew and Research Branches
+- Funding Recaps, cosmetic Pitch Deck slides and a second prestige tier (IPO)
+- separate AI Winter and Benchmark saves, plus a disposable Sandbox Lab
+- reset progress and haptics toggle
 - `PrivacyInfo.xcprivacy` declaring no collected data and the UserDefaults
   required-reason API
 - XcodeGen project config for generating an Xcode project on macOS
@@ -85,6 +89,8 @@ temporarily writes the private key with owner-only permissions and removes it
 on exit. `BUILD_NUMBER` overrides `CURRENT_PROJECT_VERSION` for the archive
 without editing `project.yml`; it defaults to a UTC timestamp. The export uses
 `destination: upload`, so running the script actually uploads, not just exports.
+Set `TESTFLIGHT_INTERNAL_ONLY=1` to prevent the upload from being distributed
+through external TestFlight or the App Store.
 
 For an API key without cloud-managed distribution certificate access, install an
 Apple Distribution certificate with its private key in the login keychain

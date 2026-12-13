@@ -38,6 +38,9 @@ EXPORT_OPTIONS="$KEY_DIR/ExportOptions.plist"
 /usr/libexec/PlistBuddy -c 'Clear dict' "$EXPORT_OPTIONS" >/dev/null
 /usr/libexec/PlistBuddy -c 'Add :method string app-store-connect' "$EXPORT_OPTIONS"
 /usr/libexec/PlistBuddy -c 'Add :destination string upload' "$EXPORT_OPTIONS"
+if [[ "${TESTFLIGHT_INTERNAL_ONLY:-}" == 1 ]]; then
+  /usr/libexec/PlistBuddy -c 'Add :testFlightInternalTestingOnly bool true' "$EXPORT_OPTIONS"
+fi
 if [[ -n "${PROVISIONING_PROFILE_SPECIFIER:-}" ]]; then
   /usr/libexec/PlistBuddy -c 'Add :signingStyle string manual' "$EXPORT_OPTIONS"
   /usr/libexec/PlistBuddy -c 'Add :signingCertificate string Apple Distribution' "$EXPORT_OPTIONS"

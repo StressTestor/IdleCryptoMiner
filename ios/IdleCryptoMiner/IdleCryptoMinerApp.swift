@@ -51,12 +51,12 @@ struct OwnedHardware: Identifiable, Hashable {
         return currentCost * (growth - 1) / (GameRules.costGrowth - 1)
     }
 
-    func maxAffordable(_ balance: Decimal) -> Int {
+    func maxAffordable(_ balance: Decimal, costFactor: Decimal = 1) -> Int {
         var low = 0
         let limit = Int.max - count
         var high = min(1, limit)
         func affordable(_ n: Int) -> Bool {
-            let cost = bulkCost(n)
+            let cost = bulkCost(n) * costFactor
             return !cost.isNaN && cost <= balance
         }
         while high < limit && affordable(high) {
@@ -104,6 +104,8 @@ private struct SaveGame: Codable {
     var boostEnd: TimeInterval
     var lastSave: TimeInterval
     var effectsMuted: Bool
+    var roadmap: RoadmapProgress? = nil
+    var pendingWelcome: Decimal? = nil
 }
 
 @MainActor
@@ -115,22 +117,33 @@ final class GameStore: ObservableObject {
     @Published private(set) var boostEnd: Date = .distantPast
     @Published private(set) var offlineEarnings: Decimal = 0
     @Published private(set) var effectsMuted: Bool = false
+    @Published private(set) var roadmap = RoadmapProgress()
 
-    private let defaults: UserDefaults
+    private let defaults: UserDefaults?
+    private var suspendedAt: Date?
     private let saveKey = "idleCryptoMiner.save.v1"
     private var lastTick = Date()
     private var lastAutoSave = Date()
 
-    init(defaults: UserDefaults = .standard) {
+    init(defaults: UserDefaults = .standard, now: Date = Date()) {
         self.defaults = defaults
         #if DEBUG
         let arguments = ProcessInfo.processInfo.arguments
         if arguments.contains("--uitesting") {
             if arguments.contains("--fresh-save") { defaults.removeObject(forKey: saveKey) }
-            if arguments.contains("--seed-save") {
-                let seed = SaveGame(version: 1, hash: 1000000, counts: [:], runEarned: 1000000,
-                                    prestigeCores: 0, boostEnd: 0, lastSave: Date().timeIntervalSince1970,
-                                    effectsMuted: true)
+            if arguments.contains("--seed-save") || arguments.contains("--ipo-save") {
+                let forIPO = arguments.contains("--ipo-save")
+                let tokens: Decimal = forIPO ? 10_000_000 : 1_000_000
+                var progress = RoadmapProgress()
+                if forIPO {
+                    progress.fundingRounds = 5
+                    progress.demoCompleted = true
+                    progress.research = .edge
+                }
+                let seed = SaveGame(version: 1, hash: tokens, counts: [:], runEarned: tokens,
+                                    prestigeCores: forIPO ? 25 : 0, boostEnd: 0,
+                                    lastSave: now.timeIntervalSince1970, effectsMuted: true,
+                                    roadmap: forIPO ? progress : nil)
                 defaults.set(try? JSONEncoder().encode(seed), forKey: saveKey)
             }
             if arguments.contains("--offline-save"),
@@ -141,7 +154,18 @@ final class GameStore: ObservableObject {
             }
         }
         #endif
-        load()
+        load(at: now)
+    }
+
+    private init(sandbox snapshot: SaveGame, at now: Date) {
+        defaults = nil
+        restore(snapshot, at: now)
+        roadmap.opsEnabled = false
+        offlineEarnings = 0
+    }
+
+    func makeSandbox(at now: Date = Date()) -> GameStore {
+        GameStore(sandbox: snapshot(at: now), at: now)
     }
 
     var ownedHardware: [OwnedHardware] {
@@ -151,9 +175,12 @@ final class GameStore: ObservableObject {
     }
 
     var passiveRate: Decimal {
-        ownedHardware.reduce(Decimal.zero) { partial, hardware in
-            partial + hardware.currentRate
-        }
+        ownedHardware.reduce(0) { $0 + modelRate($1) }
+    }
+
+    func modelRate(_ hardware: OwnedHardware) -> Decimal {
+        let contractFactor: Decimal = owns(.quantization(hardware.id)) ? 2 : 1
+        return hardware.currentRate * contractFactor * (roadmap.research?.productionFactor ?? 1)
     }
 
     var prestigeMultiplier: Decimal {
@@ -161,7 +188,11 @@ final class GameStore: ObservableObject {
     }
 
     var effectiveRate: Decimal {
-        passiveRate * prestigeMultiplier
+        passiveRate * prestigeMultiplier * roadmap.mandate.passiveFactor
+    }
+
+    func productionRate(at now: Date) -> Decimal {
+        effectiveRate * (isBoostActive(at: now) ? GameRules.boostMultiplier : 1)
     }
 
     var pendingCores: Int {
@@ -169,14 +200,17 @@ final class GameStore: ObservableObject {
     }
 
     func tick(at now: Date = Date()) {
+        guard suspendedAt == nil else { return }
         let elapsed = max(0, Int(now.timeIntervalSince(lastTick)))
         guard elapsed > 0 else { return }
 
         let end = lastTick.addingTimeInterval(TimeInterval(elapsed))
         let boosted = boostedSeconds(from: lastTick, to: end, boostEnd: boostEnd)
-        let gained = accrue(rate: effectiveRate, seconds: elapsed, boostedSeconds: boosted)
-        addHash(gained)
+        creditProduction(from: lastTick, seconds: elapsed, boosted: boosted)
         lastTick = end
+        if roadmap.opsEnabled {
+            reinvest(at: end)
+        }
 
         if now.timeIntervalSince(lastAutoSave) >= GameRules.autoSaveEvery {
             save(at: now)
@@ -184,24 +218,37 @@ final class GameStore: ObservableObject {
         }
     }
 
-    func manualMine(at now: Date = Date()) {
+    func promptReward(at now: Date = Date()) -> Decimal {
         let passiveTap = passiveRate * GameRules.tapFraction
         var amount = passiveTap > 1 ? passiveTap : 1
         amount *= prestigeMultiplier
         if isBoostActive(at: now) {
             amount *= GameRules.boostMultiplier
         }
-        addHash(amount)
+        return amount * (owns(.batch) ? 2 : 1) * (roadmap.research?.tapFactor ?? 1)
+    }
+
+    func manualMine(at now: Date = Date()) {
+        let hadFirstMillion = roadmap.firstMillion != nil
+        addHash(promptReward(at: now), at: now)
+        if !hadFirstMillion && roadmap.firstMillion != nil { save(at: now) }
+    }
+
+    var modelCostFactor: Decimal { roadmap.research?.modelCostFactor ?? 1 }
+
+    func modelCost(_ hardware: OwnedHardware, quantity: Int) -> Decimal {
+        hardware.bulkCost(quantity) * modelCostFactor
     }
 
     @discardableResult
-    func buy(_ hardware: OwnedHardware, quantity: Int = 1) -> Bool {
+    func buy(_ hardware: OwnedHardware, quantity: Int = 1, at now: Date = Date()) -> Bool {
         let current = OwnedHardware(tier: hardware.tier, count: counts[hardware.id, default: 0])
-        let cost = current.bulkCost(quantity)
+        let cost = modelCost(current, quantity: quantity)
         guard quantity > 0, quantity <= Int.max - current.count, !cost.isNaN, hash >= cost else { return false }
         hash -= cost
         counts[hardware.id, default: 0] += quantity
-        save()
+        updateSlides()
+        save(at: now)
         return true
     }
 
@@ -216,29 +263,44 @@ final class GameStore: ObservableObject {
     }
 
     @discardableResult
-    func prestige() -> Bool {
-        let gained = pendingCores
-        guard gained > 0 else { return false }
+    func prestige(mandate: Mandate? = nil, research: ResearchTransition = .carry, at now: Date = Date()) -> Bool {
+        let gained = min(pendingCores, Int.max - prestigeCores)
+        guard pendingCores > 0 else { return false }
         prestigeCores += gained
-        hash = 0
-        counts = [:]
-        runEarned = 0
-        boostEnd = .distantPast
-        offlineEarnings = 0
-        lastTick = Date()
-        save()
+        if roadmap.fundingRounds < Int.max { roadmap.fundingRounds += 1 }
+        if let mandate { roadmap.mandate = mandate }
+        roadmap.demoCompleted = true
+        if let time = roadmap.firstMillion {
+            roadmap.bestMillion = min(time, roadmap.bestMillion ?? time)
+        }
+        roadmap.latestRecap = FundingRecap(gained: gained, total: prestigeCores,
+            firstMillion: roadmap.firstMillion, previous: roadmap.previousMillion, best: roadmap.bestMillion)
+        roadmap.previousMillion = roadmap.firstMillion
+        updateSlides()
+        resetRun(at: now, retainResearch: roadmap.charters > 0)
+        if roadmap.charters > 0, case .select(let branch) = research { roadmap.research = branch }
+        save(at: now)
         return true
     }
 
-    func resetProgress() {
+    private func resetRun(at now: Date, retainResearch: Bool = false) {
         hash = 0
         counts = [:]
         runEarned = 0
-        prestigeCores = 0
         boostEnd = .distantPast
         offlineEarnings = 0
-        lastTick = Date()
-        lastAutoSave = Date()
+        roadmap.contracts = []
+        if !retainResearch { roadmap.research = nil }
+        roadmap.runStarted = now.timeIntervalSince1970
+        roadmap.firstMillion = nil
+        lastTick = now
+        lastAutoSave = now
+    }
+
+    func resetProgress() {
+        prestigeCores = 0
+        roadmap = RoadmapProgress()
+        resetRun(at: Date())
         save()
     }
 
@@ -267,7 +329,13 @@ final class GameStore: ObservableObject {
     }
 
     func save(at now: Date = Date()) {
-        let state = SaveGame(
+        guard let defaults, suspendedAt == nil,
+              let data = try? JSONEncoder().encode(snapshot(at: now)) else { return }
+        defaults.set(data, forKey: saveKey)
+    }
+
+    private func snapshot(at now: Date) -> SaveGame {
+        SaveGame(
             version: 1,
             hash: hash,
             counts: counts,
@@ -275,167 +343,369 @@ final class GameStore: ObservableObject {
             prestigeCores: prestigeCores,
             boostEnd: boostEnd.timeIntervalSince1970,
             lastSave: now.timeIntervalSince1970,
-            effectsMuted: effectsMuted
+            effectsMuted: effectsMuted,
+            roadmap: roadmap,
+            pendingWelcome: offlineEarnings > 0 ? offlineEarnings : nil
         )
-        guard let data = try? JSONEncoder().encode(state) else { return }
-        defaults.set(data, forKey: saveKey)
     }
 
-    private func load() {
-        let now = Date()
+    private func load(at now: Date) {
         guard
-            let data = defaults.data(forKey: saveKey),
+            let data = defaults?.data(forKey: saveKey),
             let loaded = try? JSONDecoder().decode(SaveGame.self, from: data)
         else {
             lastTick = now
             lastAutoSave = now
+            roadmap.runStarted = now.timeIntervalSince1970
             save(at: now)
             return
         }
 
+        restore(loaded, at: now)
+        creditOffline(from: Date(timeIntervalSince1970: loaded.lastSave), to: now)
+        save(at: now)
+    }
+
+    private func restore(_ loaded: SaveGame, at now: Date) {
         hash = max(loaded.hash, 0)
         counts = loaded.counts.filter { !$0.key.isEmpty && $0.value >= 0 }
         runEarned = max(loaded.runEarned, 0)
         prestigeCores = max(loaded.prestigeCores, 0)
         boostEnd = Date(timeIntervalSince1970: loaded.boostEnd)
         effectsMuted = loaded.effectsMuted
+        roadmap = loaded.roadmap ?? RoadmapProgress()
+        offlineEarnings = max(0, loaded.pendingWelcome ?? 0)
+        if loaded.roadmap == nil && prestigeCores > 0 {
+            roadmap.fundingRounds = 1
+            roadmap.demoCompleted = true
+            roadmap.slides.insert(.million)
+        }
+        if roadmap.runStarted == nil && runEarned == 0 {
+            roadmap.runStarted = now.timeIntervalSince1970
+        }
+        updateSlides()
+        lastTick = now
+        lastAutoSave = now
+    }
 
-        let lastSave = Date(timeIntervalSince1970: loaded.lastSave)
-        let away = max(0, now.timeIntervalSince(lastSave))
+    private func creditOffline(from start: Date, to now: Date) {
+        let away = max(0, now.timeIntervalSince(start))
         if away > 0 {
             let creditedSeconds = min(away, GameRules.offlineCap)
-            let cappedEnd = lastSave.addingTimeInterval(creditedSeconds)
-            let boosted = boostedSeconds(from: lastSave, to: cappedEnd, boostEnd: boostEnd)
-            let earned = accrue(
-                rate: effectiveRate,
-                seconds: Int(creditedSeconds),
-                boostedSeconds: boosted
-            )
-            addHash(earned)
+            let cappedEnd = start.addingTimeInterval(creditedSeconds)
+            let boosted = boostedSeconds(from: start, to: cappedEnd, boostEnd: boostEnd)
+            let earned = creditProduction(from: start, seconds: Int(creditedSeconds), boosted: boosted)
             if away >= GameRules.offlineDialogMin, earned > 0 {
-                offlineEarnings = earned
+                offlineEarnings += earned
             }
         }
+    }
 
+    func suspend() {
+        guard suspendedAt == nil else { return }
+        save(at: lastTick)
+        suspendedAt = lastTick
+    }
+
+    func resume(at now: Date = Date(), creditEarnings: Bool = true) {
+        guard let start = suspendedAt else { return }
+        suspendedAt = nil
+        if creditEarnings { creditOffline(from: start, to: now) }
         lastTick = now
         lastAutoSave = now
         save(at: now)
     }
 
-    private func addHash(_ amount: Decimal) {
-        guard amount > 0 else { return }
-        hash += amount
-        runEarned += amount
+    private func addHash(_ amount: Decimal, at now: Date) {
+        guard amount > 0, !amount.isNaN else { return }
+        if !(hash + amount).isNaN { hash += amount }
+        if !(runEarned + amount).isNaN { runEarned += amount }
+        if runEarned >= GameRules.prestigeThreshold && !roadmap.slides.contains(.million) {
+            updateSlides()
+        }
+        if roadmap.firstMillion == nil, runEarned >= GameRules.prestigeThreshold,
+           let start = roadmap.runStarted {
+            roadmap.firstMillion = max(0, now.timeIntervalSince1970 - start)
+        }
+    }
+
+    @discardableResult
+    private func creditProduction(from start: Date, seconds: Int, boosted: Int) -> Decimal {
+        let rate = effectiveRate
+        let amount = accrue(rate: rate, seconds: seconds, boostedSeconds: boosted)
+        guard !amount.isNaN, amount > 0 else { return 0 }
+        var observedAt = start.addingTimeInterval(TimeInterval(seconds))
+        if roadmap.firstMillion == nil, roadmap.runStarted != nil,
+           runEarned < GameRules.prestigeThreshold, runEarned + amount >= GameRules.prestigeThreshold {
+            let remaining = GameRules.prestigeThreshold - runEarned
+            let boostRate = rate * GameRules.boostMultiplier
+            let boostCredit = boostRate * Decimal(boosted)
+            let crossing = remaining <= boostCredit
+                ? remaining / boostRate
+                : Decimal(boosted) + (remaining - boostCredit) / rate
+            let time = NSDecimalNumber(decimal: crossing).doubleValue.rounded(.up)
+            if time.isFinite { observedAt = start.addingTimeInterval(min(TimeInterval(seconds), time)) }
+        }
+        let balanceBefore = hash
+        addHash(amount, at: observedAt)
+        return hash - balanceBefore
+    }
+
+    private func updateSlides() {
+        var slides = roadmap.slides
+        if counts.values.contains(where: { $0 > 0 }) { slides.insert(.firstModel) }
+        if counts.values.contains(where: { $0 >= 10 }) { slides.insert(.milestone) }
+        if runEarned >= GameRules.prestigeThreshold { slides.insert(.million) }
+        if roadmap.fundingRounds > 0 { slides.insert(.funding) }
+        if roadmap.fundingRounds >= 5 { slides.insert(.repeatFunding) }
+        if roadmap.charters > 0 { slides.insert(.ipo) }
+        if slides != roadmap.slides { roadmap.slides = slides }
+    }
+
+    var welcomeBack: WelcomeBack? {
+        guard offlineEarnings > 0 else { return nil }
+        let choices = ownedHardware.filter { $0.count > 0 }
+        guard let model = choices.min(by: {
+            milestoneProgress($0.count).next - $0.count < milestoneProgress($1.count).next - $1.count
+        }) else { return nil }
+        let milestone = milestoneProgress(model.count)
+        return WelcomeBack(earned: offlineEarnings, model: model, target: milestone.next, multiplier: milestone.factor)
+    }
+
+    var demoStep: Int? {
+        guard !roadmap.demoSkipped, !roadmap.demoCompleted else { return nil }
+        if roadmap.slides.contains(.milestone) { return 3 }
+        if roadmap.slides.contains(.firstModel) { return 2 }
+        return 1
+    }
+
+    func endDemo(skipped: Bool) {
+        if skipped { roadmap.demoSkipped = true }
+        else if demoStep == 3 { roadmap.demoCompleted = true }
+        save()
+    }
+
+    func owns(_ contract: ComputeContract) -> Bool {
+        roadmap.contracts.contains(contract.id)
+    }
+
+    func contractPrice(_ contract: ComputeContract) -> Decimal {
+        contract.basePrice * roadmap.mandate.contractFactor * (roadmap.research?.contractFactor ?? 1)
+    }
+
+    func contractGain(_ contract: ComputeContract) -> Decimal {
+        if case .batch = contract { return promptReward(at: .distantFuture) / (owns(contract) ? 2 : 1) }
+        guard let model = ownedHardware.first(where: { $0.id == contract.tier?.id }) else { return 0 }
+        return modelRate(model) * prestigeMultiplier * roadmap.mandate.passiveFactor / (owns(contract) ? 2 : 1)
+    }
+
+    func canBuy(_ contract: ComputeContract) -> Bool {
+        guard !owns(contract), hash >= contractPrice(contract) else { return false }
+        if case .quantization(let id) = contract {
+            return contract.tier != nil && counts[id, default: 0] > 0
+        }
+        return true
+    }
+
+    @discardableResult
+    func buy(_ contract: ComputeContract) -> Bool {
+        guard canBuy(contract) else { return false }
+        hash -= contractPrice(contract)
+        roadmap.contracts.insert(contract.id)
+        save()
+        return true
+    }
+
+    func setOps(enabled: Bool, reserve: Decimal) {
+        guard !reserve.isNaN, reserve >= 0 else { return }
+        roadmap.opsEnabled = enabled
+        roadmap.opsReserve = reserve
+        save()
+    }
+
+    private func reinvest(at now: Date) {
+        let available = hash - roadmap.opsReserve
+        guard available > 0 else { return }
+        var best: OwnedHardware?
+        var bestValue: Decimal = 0
+        for model in ownedHardware where model.count < Int.max {
+            let cost = modelCost(model, quantity: 1)
+            guard !cost.isNaN, cost > 0, cost <= available else { continue }
+            let next = OwnedHardware(tier: model.tier, count: model.count + 1)
+            let value = (modelRate(next) - modelRate(model)) / cost
+            if !value.isNaN, value > bestValue {
+                best = model
+                bestValue = value
+            }
+        }
+        if let best { _ = buy(best, at: now) }
+    }
+
+    var canResearch: Bool { roadmap.fundingRounds > 0 }
+    var canChooseResearch: Bool { canResearch && (roadmap.research == nil || defaults == nil) }
+
+    func selectResearch(_ branch: ResearchBranch?) {
+        guard canChooseResearch else { return }
+        roadmap.research = branch
+        save()
+    }
+
+    func selectSandboxMandate(_ mandate: Mandate) {
+        guard defaults == nil else { return }
+        roadmap.mandate = mandate
+    }
+
+    var canIPO: Bool {
+        roadmap.charters == 0 && roadmap.fundingRounds >= 5 && prestigeCores >= 25 && runEarned >= 10_000_000
+    }
+
+    @discardableResult
+    func incorporate(at now: Date = Date()) -> Bool {
+        guard canIPO else { return false }
+        roadmap.charters += 1
+        prestigeCores = 0
+        roadmap.mandate = .standard
+        resetRun(at: now, retainResearch: true)
+        updateSlides()
+        save(at: now)
+        return true
+    }
+
+    func sideRun(_ mode: SideMode) -> SideRun? {
+        mode == .winter ? roadmap.winter : roadmap.benchmark
+    }
+
+    func startSideRun(_ mode: SideMode) {
+        replaceSideRun(SideRun(mode), mode: mode)
+    }
+
+    func sidePrompt(_ mode: SideMode) {
+        guard var run = sideRun(mode), run.prompt(mode) else { return }
+        replaceSideRun(run, mode: mode)
+    }
+
+    func buySideModel(_ model: HardwareTier, mode: SideMode) {
+        guard var run = sideRun(mode), run.buy(mode, tier: model) else { return }
+        replaceSideRun(run, mode: mode)
+    }
+
+    func tickWinter(seconds: Int) {
+        guard var run = roadmap.winter else { return }
+        run.winterTick(seconds: seconds)
+        if run != roadmap.winter { replaceSideRun(run, mode: .winter) }
+    }
+
+    private func replaceSideRun(_ run: SideRun, mode: SideMode) {
+        if mode == .winter {
+            roadmap.winter = run
+        } else {
+            roadmap.benchmark = run
+            if run.isFinished(mode) {
+                let score = run.rate(mode)
+                roadmap.benchmarkBest = max(score, roadmap.benchmarkBest ?? 0)
+            }
+        }
+        save()
     }
 }
 
 struct GameView: View {
     @StateObject private var store = GameStore()
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @AccessibilityFocusState private var focusedModel: String?
 
     @State private var now = Date()
-    @State private var showSettings = false
-    @State private var showForkConfirm = false
+    @State private var route: LabRoute?
 
     private let ticker = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
 
     var body: some View {
-        ScrollView {
-            VStack(spacing: 18) {
-                header
+        ScrollViewReader { scroll in
+            ScrollView {
+                VStack(spacing: 18) {
+                    header
 
-                FanButton {
-                    feedback(.heavy, muted: store.effectsMuted)
-                    store.manualMine(at: now)
-                }
-                .padding(.vertical, 8)
+                    if let welcome = store.welcomeBack {
+                        WelcomeCard(welcome: welcome, dismiss: store.clearOfflineEarnings) {
+                            store.clearOfflineEarnings()
+                            showModel(welcome.model.id, in: scroll)
+                        }
+                    }
 
-                actionButtons
+                    FanButton(reward: store.promptReward(at: now)) {
+                        feedback(.heavy, muted: store.effectsMuted)
+                        store.manualMine(at: now)
+                    }
+                    .padding(.vertical, 8)
 
-                hardwareShop
+                    actionButtons
 
-                Button {
-                    showSettings = true
-                } label: {
-                    Text("SETTINGS")
+                    if let step = store.demoStep {
+                        DemoDayCard(step: step, openModel: {
+                            let model = store.ownedHardware.max(by: { $0.count < $1.count })
+                            showModel(model?.id ?? "cpu", in: scroll)
+                        }, openFunding: { route = .funding }, skip: { store.endDemo(skipped: true) })
+                    }
+
+                    Button {
+                        route = .desk
+                    } label: {
+                        Label("Lab Desk", systemImage: "square.grid.2x2")
+                            .font(.headline.monospaced())
+                            .frame(maxWidth: .infinity, minHeight: 48)
+                    }
+                    .buttonStyle(.bordered)
+                    .tint(.terminalGreen)
+                    .accessibilityIdentifier("labDesk")
+
+                    hardwareShop
+
+                    Button("Settings") { route = .settings }
                         .font(.footnote.monospaced())
                         .foregroundStyle(.secondary)
-                        .padding(.top, 4)
+                        .frame(minHeight: 44)
+                        .accessibilityIdentifier("settings")
                 }
-                .accessibilityIdentifier("settings")
+                .padding(16)
             }
-            .padding(16)
         }
         .background(Color.minerBackground.ignoresSafeArea())
         .foregroundStyle(Color.terminalGreen)
+        .preferredColorScheme(.dark)
         .onReceive(ticker) { date in
+            guard scenePhase == .active else { return }
             now = date
             store.tick(at: date)
         }
         .onChange(of: scenePhase) { phase in
-            if phase != .active {
-                store.save()
+            if phase == .active {
+                now = Date()
+                store.resume(at: now)
+            } else if phase == .background {
+                store.suspend()
             }
         }
-        .sheet(isPresented: $showSettings) {
-            SettingsView(store: store)
-                .presentationDetents([.medium])
-        }
-        .alert("OFFLINE EARNINGS", isPresented: offlineAlertBinding) {
-            Button("COLLECT") {
-                store.clearOfflineEarnings()
+        .sheet(item: $route) { sheet in
+            switch sheet {
+            case .settings: SettingsView(store: store)
+            case .desk: LabDeskView(store: store)
+            case .funding: FundingView(store: store)
             }
-        } message: {
-            Text("You generated \(formatHash(store.offlineEarnings)) Tokens while offline.")
-        }
-        .alert("FUNDING ROUND", isPresented: $showForkConfirm) {
-            Button("CANCEL", role: .cancel) {}
-            Button("PIVOT TO AGI") {
-                feedback(.heavy, muted: store.effectsMuted)
-                _ = store.prestige()
-            }
-        } message: {
-            let next = Decimal(store.prestigeCores + store.pendingCores)
-            let nextMultiplier = Decimal(1) + (next * GameRules.coreBonus)
-            Text("Reset tokens and models to bank \(store.pendingCores) VC Billions.\n\nVC Billions are permanent and each adds +10% to all production. Your multiplier becomes x\(formatMultiplier(nextMultiplier)).")
         }
     }
 
-    private var offlineAlertBinding: Binding<Bool> {
-        Binding(
-            get: { store.offlineEarnings > 0 },
-            set: { visible in
-                if !visible {
-                    store.clearOfflineEarnings()
-                }
-            }
-        )
+    private func showModel(_ id: String, in scroll: ScrollViewProxy) {
+        withAnimation(reduceMotion ? nil : .default) { scroll.scrollTo(id, anchor: .center) }
+        focusedModel = id
     }
 
     private var header: some View {
         VStack(spacing: 8) {
-            HStack {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("AI BUBBLE")
-                        .font(.caption.monospaced())
-                        .foregroundStyle(.secondary)
-                    Text("\(formatHash(store.hash)) TOKENS")
-                        .accessibilityIdentifier("tokenBalance")
-                        .font(.system(size: 34, weight: .bold, design: .monospaced))
-                        .minimumScaleFactor(0.6)
-                }
-
-                Spacer()
-
-                VStack(alignment: .trailing, spacing: 4) {
-                    Text("+\(formatHash(store.passiveRate)) Tokens/sec")
-                        .accessibilityIdentifier("productionRate")
-                        .font(.callout.monospaced())
-                    Text("\(store.prestigeCores) VC Billions")
-                        .accessibilityIdentifier("vcBillions")
-                        .font(.caption.monospaced())
-                        .foregroundStyle(Color.forkCyan)
-                }
+            ViewThatFits(in: .horizontal) {
+                HStack { balance; Spacer(); rates }
+                VStack(alignment: .leading, spacing: 8) { balance; rates }
+                    .frame(maxWidth: .infinity, alignment: .leading)
             }
 
             if store.prestigeCores > 0 {
@@ -452,6 +722,30 @@ struct GameView: View {
         }
     }
 
+    private var balance: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text("AI BUBBLE")
+                .font(.caption.monospaced())
+                .foregroundStyle(.secondary)
+                .accessibilityAddTraits(.isHeader)
+            Text("\(formatHash(store.hash)) TOKENS")
+                .accessibilityIdentifier("tokenBalance")
+                .font(.largeTitle.monospaced().bold())
+        }
+    }
+
+    private var rates: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text("+\(readableTokens(store.productionRate(at: now))) Tokens/sec")
+                .accessibilityIdentifier("productionRate")
+                .font(.callout.monospaced())
+            Text("\(store.prestigeCores) VC Billions")
+                .accessibilityIdentifier("vcBillions")
+                .font(.caption.monospaced())
+                .foregroundStyle(Color.forkCyan)
+        }
+    }
+
     private var actionButtons: some View {
         VStack(spacing: 10) {
             let boostActive = store.isBoostActive(at: now)
@@ -464,19 +758,23 @@ struct GameView: View {
                 Text(boostTitle(active: boostActive, cooldown: cooldown))
                     .font(.headline.monospaced())
                     .frame(maxWidth: .infinity)
-                    .frame(height: 50)
+                    .padding(.vertical, 10)
+                    .frame(minHeight: 50)
+                    .multilineTextAlignment(.center)
             }
             .buttonStyle(FilledTerminalButtonStyle(color: .terminalGreen, disabled: boostActive || cooldown > 0))
             .disabled(boostActive || cooldown > 0)
             .accessibilityIdentifier("hypeCycle")
 
             Button {
-                showForkConfirm = true
+                route = .funding
             } label: {
                 Text(store.pendingCores > 0 ? "FUNDING ROUND (+\(store.pendingCores))" : "FUNDING ROUND (LOCKED)")
                     .font(.headline.monospaced())
                     .frame(maxWidth: .infinity)
-                    .frame(height: 50)
+                    .padding(.vertical, 10)
+                    .frame(minHeight: 50)
+                    .multilineTextAlignment(.center)
             }
             .buttonStyle(FilledTerminalButtonStyle(color: .forkCyan, disabled: store.pendingCores == 0))
             .disabled(store.pendingCores == 0)
@@ -493,6 +791,7 @@ struct GameView: View {
         VStack(alignment: .leading, spacing: 10) {
             Text("MODEL SHOP")
                 .font(.headline.monospaced())
+                .accessibilityAddTraits(.isHeader)
 
             Picker("Buy quantity", selection: $bulk) {
                 Text("x1").tag(1).accessibilityIdentifier("bulk.1")
@@ -504,19 +803,22 @@ struct GameView: View {
             .accessibilityIdentifier("bulkSelector")
 
             ForEach(store.ownedHardware) { hardware in
-                let quantity = bulk == 0 ? hardware.maxAffordable(store.hash) : bulk
-                let cost = hardware.bulkCost(max(1, quantity))
+                let quantity = bulk == 0 ? hardware.maxAffordable(store.hash, costFactor: store.modelCostFactor) : bulk
+                let cost = store.modelCost(hardware, quantity: max(1, quantity))
                 HardwareRow(
                     hardware: hardware,
                     canAfford: quantity > 0 && !cost.isNaN && store.hash >= cost,
                     cost: cost,
+                    rate: store.modelRate(hardware),
                     buyLabel: bulk == 0 ? (quantity > 0 ? "Max (\(quantity)) " : "Max ") : "",
                     maxQuantity: bulk == 0 ? quantity : nil
                 ) {
-                    if store.buy(hardware, quantity: quantity) {
+                    if store.buy(hardware, quantity: quantity, at: now) {
                         feedback(.light, muted: store.effectsMuted)
                     }
                 }
+                .id(hardware.id)
+                .accessibilityFocused($focusedModel, equals: hardware.id)
             }
         }
     }
@@ -533,17 +835,21 @@ struct GameView: View {
 }
 
 struct FanButton: View {
+    let reward: Decimal
     let onTap: () -> Void
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var pressed = false
 
     var body: some View {
         Button {
-            withAnimation(.easeOut(duration: 0.1)) {
-                pressed = true
-            }
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) {
-                withAnimation(.spring(response: 0.25, dampingFraction: 0.55)) {
-                    pressed = false
+            if !reduceMotion {
+                withAnimation(.easeOut(duration: 0.1)) {
+                    pressed = true
+                }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) {
+                    withAnimation(.spring(response: 0.25, dampingFraction: 0.55)) {
+                        pressed = false
+                    }
                 }
             }
             onTap()
@@ -559,9 +865,13 @@ struct FanButton: View {
                 Image(systemName: "bubble.left")
                     .font(.system(size: 145, weight: .ultraLight))
                     .foregroundStyle(Color.terminalGreen)
-                Text("Prompt")
-                    .font(.title2.monospaced().bold())
-                    .foregroundStyle(.secondary)
+                VStack(spacing: 3) {
+                    Text("Prompt").font(.title2.monospaced().bold())
+                    Text("+\(readableTokens(reward))").font(.caption.monospaced())
+                }
+                .foregroundStyle(Color.terminalGreen)
+                .padding(8)
+                .background(Color.panel, in: RoundedRectangle(cornerRadius: 8))
             }
             .frame(width: 210, height: 210)
             .scaleEffect(pressed ? 0.95 : 1)
@@ -570,7 +880,7 @@ struct FanButton: View {
         .buttonStyle(.plain)
         .accessibilityLabel("Prompt")
         .accessibilityIdentifier("prompt")
-        .accessibilityHint("Tap to prompt")
+        .accessibilityHint("Earns \(readableTokens(reward)) Tokens")
     }
 }
 
@@ -578,6 +888,7 @@ struct HardwareRow: View {
     let hardware: OwnedHardware
     let canAfford: Bool
     let cost: Decimal
+    let rate: Decimal
     let buyLabel: String
     let maxQuantity: Int?
     let onBuy: () -> Void
@@ -589,7 +900,9 @@ struct HardwareRow: View {
                     Text(hardware.name)
                         .font(.body.monospaced().weight(.semibold))
                         .foregroundStyle(.white)
-                    Text("+\(formatHash(hardware.baseRate)) Tokens/sec")
+                    Text(hardware.count == 0
+                         ? "+\(readableTokens(hardware.baseRate)) Tokens/sec · base rate"
+                         : "\(readableTokens(rate)) Tokens/sec · model rate")
                         .font(.caption.monospaced())
                         .foregroundStyle(.secondary)
                     Text("Owned: \(hardware.count)")
@@ -606,7 +919,7 @@ struct HardwareRow: View {
 
                 Text(buyLabel + formatHash(cost))
                     .font(.body.monospaced().bold())
-                    .foregroundStyle(canAfford ? Color.terminalGreen : Color.red)
+                    .foregroundStyle(canAfford ? Color.terminalGreen : Color.secondary)
             }
             .padding(14)
             .background(Color.panel, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
@@ -614,7 +927,6 @@ struct HardwareRow: View {
                 RoundedRectangle(cornerRadius: 10, style: .continuous)
                     .stroke(canAfford ? Color.terminalGreen.opacity(0.4) : Color.clear, lineWidth: 1)
             }
-            .opacity(canAfford ? 1 : 0.45)
         }
         .buttonStyle(.plain)
         .disabled(!canAfford)
@@ -634,7 +946,7 @@ struct SettingsView: View {
             Form {
                 Section("Effects") {
                     Toggle(
-                        "Sound and haptics",
+                        "Haptics",
                         isOn: Binding(
                             get: { !store.effectsMuted },
                             set: { store.setEffectsMuted(!$0) }
@@ -669,7 +981,7 @@ struct SettingsView: View {
                     dismiss()
                 }
             } message: {
-                Text("This wipes tokens, models, and VC Billions. It cannot be undone.")
+                Text("This wipes your main lab, side labs, records and Pitch Deck collection. It cannot be undone.")
             }
         }
     }
