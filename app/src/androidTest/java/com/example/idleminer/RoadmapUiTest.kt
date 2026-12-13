@@ -47,6 +47,39 @@ class RoadmapUiTest {
         }
     }
 
+    @Test fun freshPromptsCombineAndDemoDayJumpsToTheFirstModel() {
+        seed(tokens = "0")
+        withGame {
+            ui.mainClock.autoAdvance = false
+            try {
+                repeat(10) { ui.onNodeWithTag("promptReactor").performClick() }
+                ui.mainClock.advanceTimeByFrame()
+                ui.onNodeWithTag("promptReceipt").assertTextEquals("+10 Tokens")
+                ui.mainClock.advanceTimeBy(1400)
+                ui.onNodeWithTag("promptReceipt").assertDoesNotExist()
+            } finally {
+                ui.mainClock.autoAdvance = true
+            }
+            ui.onNodeWithText("Go to model shop").performScrollTo().performClick()
+            ui.waitUntil(5_000) { ui.onNodeWithTag("model.cpu").isDisplayed() }
+            ui.onNodeWithTag("model.cpu").performClick()
+            ui.onNodeWithTag("purchaseNotice").onChildren().filterToOne(hasText("+0.1 Tokens/sec"))
+                .assertIsDisplayed()
+            ui.onNodeWithTag("nextMilestone").performScrollTo().assertIsDisplayed()
+            ui.onNodeWithText("9 more for ×2 model production").assertIsDisplayed()
+        }
+    }
+
+    @Test fun actualMilestonePurchaseShowsTheHeadlineAndRateGain() {
+        seed(counts = "cpu:9")
+        withGame {
+            ui.onNodeWithTag("model.cpu").performScrollTo().performClick()
+            ui.onNodeWithText("Lab bulletin: GPUs request a corner office").assertIsDisplayed()
+            ui.onNodeWithText("ChatGTP-2 · 10 owned · ×2 production").assertIsDisplayed()
+            ui.onNodeWithText("+1.1 Tokens/sec").assertIsDisplayed()
+        }
+    }
+
     private fun tap(label: String) = ui.onNodeWithText(label).performScrollTo().performClick()
 
     private fun tools(label: String) {

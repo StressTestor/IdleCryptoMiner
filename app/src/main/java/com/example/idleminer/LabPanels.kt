@@ -1,27 +1,143 @@
 package com.example.idleminer
 
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import java.math.RoundingMode
+import kotlinx.coroutines.delay
 
 internal fun displayRate(value: Big): String = when {
     value.signum() <= 0 -> "0"
     value < big("0.01") -> "<0.01"
     value < big(1000) -> value.setScale(2, RoundingMode.DOWN).stripTrailingZeros().toPlainString()
     else -> formatBig(value)
+}
+
+@Composable
+internal fun PromptReactor(perPrompt: Big, onPrompt: () -> Big) {
+    var receipt by remember { mutableStateOf(big(0)) }
+    var pulse by remember { mutableIntStateOf(0) }
+    LaunchedEffect(pulse) {
+        if (receipt.signum() > 0) {
+            delay(1200)
+            receipt = big(0)
+        }
+    }
+    Column(
+        modifier = Modifier.fillMaxWidth()
+            .background(Brush.verticalGradient(listOf(LabViolet, DarkBackground)), RoundedCornerShape(24.dp))
+            .border(1.dp, LabViolet.copy(alpha = 0.8f), RoundedCornerShape(24.dp))
+            .padding(vertical = 14.dp, horizontal = 12.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Text("PROMPT REACTOR", color = ForkCyan, style = MaterialTheme.typography.labelMedium)
+        Box(
+            Modifier.size(136.dp).clip(CircleShape).testTag("promptReactor")
+                .clickable(role = Role.Button, onClickLabel = "Generate Tokens") {
+                    val gain = onPrompt()
+                    if (gain.signum() > 0) {
+                        receipt = receipt.add(gain, MC)
+                        pulse++
+                    }
+                }
+                .semantics { contentDescription = "Prompt" },
+            contentAlignment = Alignment.Center,
+        ) {
+            Canvas(Modifier.fillMaxSize()) {
+                drawCircle(Brush.radialGradient(
+                    listOf(Color(0xFF4E8E83), Color(0xFF243D4E), DarkBackground),
+                    center = Offset(size.width * 0.40f, size.height * 0.29f),
+                    radius = size.width * 0.72f,
+                ))
+                drawCircle(NeonGreen, radius = size.minDimension / 2 - 1.dp.toPx(), style = Stroke(2.dp.toPx()))
+                drawCircle(ForkCyan.copy(alpha = 0.33f), radius = size.minDimension * 0.44f, style = Stroke(1.dp.toPx()))
+                drawCircle(NeonGreen.copy(alpha = 0.45f), radius = 4.dp.toPx(),
+                    center = Offset(size.width * 0.34f, size.height * 0.23f))
+            }
+            Text("Prompt", color = LabText, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+        }
+        Box(Modifier.heightIn(min = 30.dp), contentAlignment = Alignment.Center) {
+            if (receipt.signum() > 0) {
+                Text("+${exactTokens(receipt)} Tokens", color = NeonGreen, fontWeight = FontWeight.Bold,
+                    modifier = Modifier.testTag("promptReceipt"))
+            } else {
+                Text("+${displayRate(perPrompt)} per Prompt", color = LabMuted)
+            }
+        }
+    }
+}
+
+@Composable
+internal fun NextMilestoneCard(target: ModelTarget, onShowModel: () -> Unit) {
+    val (model, milestone) = target
+    if (milestone.next <= model.count) return
+    val remaining = milestone.next - model.count
+    val multiplier = formatBig(milestoneMultiplier(milestone.next))
+    LabCard("Next milestone", Modifier.testTag("nextMilestone")) {
+        Text("${model.name} · ${model.count}/${milestone.next} owned", color = LabText)
+        Text("$remaining more for ×$multiplier model production", color = LabMuted)
+        LinearProgressIndicator(
+            progress = { (model.count - milestone.previous).toFloat() / (milestone.next - milestone.previous) },
+            modifier = Modifier.fillMaxWidth(),
+            color = ForkCyan,
+        )
+        TextButton(onClick = onShowModel) { Text("Go to model", color = ForkCyan) }
+    }
+}
+
+internal data class ModelPurchaseNotice(val model: String, val rateGained: Big, val goal: Int?, val multiplier: Big?) {
+    val milestone get() = goal != null
+}
+
+@Composable
+internal fun PurchaseNotice(notice: ModelPurchaseNotice, modifier: Modifier = Modifier) {
+    val accent = if (notice.milestone) LabAmber else NeonGreen
+    Surface(modifier = modifier.fillMaxWidth().testTag("purchaseNotice")
+        .semantics { liveRegion = LiveRegionMode.Polite },
+        color = LabViolet, contentColor = LabText, shape = RoundedCornerShape(14.dp),
+        border = BorderStroke(1.dp, accent),
+    ) {
+        Column(Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
+            Text(if (notice.milestone) "Lab bulletin: GPUs request a corner office" else "Model trained",
+                color = accent, fontWeight = FontWeight.Bold)
+            if (notice.goal != null && notice.multiplier != null) {
+                Text("${notice.model} · ${notice.goal} owned · ×${formatBig(notice.multiplier)} production")
+            } else {
+                Text(notice.model)
+            }
+            Text("+${exactTokens(notice.rateGained)} Tokens/sec", color = accent)
+        }
+    }
 }
 
 @Composable
@@ -162,7 +278,8 @@ internal fun exactTokens(value: Big): String =
 
 @Composable
 internal fun LabCard(title: String, modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
-    Card(modifier.fillMaxWidth().padding(top = 12.dp)) {
+    Card(modifier.fillMaxWidth().padding(top = 12.dp),
+        colors = CardDefaults.cardColors(containerColor = LabViolet, contentColor = LabText)) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text(title, style = MaterialTheme.typography.titleMedium, color = ForkCyan)
             content()
