@@ -2,6 +2,16 @@ import XCTest
 @testable import IdleCryptoMiner
 
 final class EconomyTests: XCTestCase {
+    func testPromptReceiptCombinesRapidTapsButStartsOverAfterAPause() {
+        var receipt = PromptReceipt()
+        receipt.add(1, at: 10)
+        receipt.add(d("2.25"), at: 10.5)
+        receipt.add(1, at: 11.3)
+        XCTAssertEqual(receipt.tokens, d("4.25"))
+        receipt.add(2, at: 13)
+        XCTAssertEqual(receipt.tokens, 2)
+    }
+
     func testBulkMilestonesAndPreview() {
         let model = OwnedHardware(tier: GameRules.hardware[0], count: 0)
         XCTAssertEqual(model.bulkCost(0), 0)

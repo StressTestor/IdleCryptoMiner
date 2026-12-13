@@ -25,7 +25,97 @@ final class GameUITests: XCTestCase {
         launch()
         XCTAssertEqual(app.staticTexts["tokenBalance"].label, "0 TOKENS")
         app.buttons["prompt"].tap()
-        XCTAssertEqual(app.staticTexts["tokenBalance"].label, "1 TOKENS")
+        XCTAssertEqual(app.staticTexts["tokenBalance"].label, "1 TOKEN")
+        XCTAssertEqual(app.staticTexts["promptReceipt"].label, "+1 Token")
+    }
+
+    func testMilestoneShortcutAndPurchaseReceipts() {
+        launch(seed: true)
+        let goal = app.buttons["nextMilestone"]
+        XCTAssertEqual(goal.label, "Next milestone: ChatGTP-2")
+        XCTAssertEqual(goal.value as? String, "0 of 10, 10 more for 2 times model output")
+        goal.tap()
+
+        let buy = app.buttons["model.cpu"]
+        XCTAssertTrue(buy.isHittable)
+        buy.tap()
+        let gain = app.descendants(matching: .any)["purchaseGain"].firstMatch
+        XCTAssertEqual(gain.label, "Purchase added 0.1 Tokens per second")
+        XCTAssertFalse(app.staticTexts["milestoneHeadline"].exists)
+
+        let selector = app.segmentedControls["bulkSelector"]
+        for _ in 0..<4 where !selector.isHittable { app.swipeDown() }
+        selector.buttons["x10"].tap()
+        reveal(buy)
+        buy.tap()
+        XCTAssertEqual(gain.label, "Purchase added 2.1 Tokens per second")
+        XCTAssertEqual(app.staticTexts["milestoneHeadline"].label, "Lab bulletin: GPUs request a corner office")
+    }
+
+    func testRackPowersUpAndMixedFleetUnlocksSecondBankAcrossRelaunch() {
+        launch(seed: true)
+        let rack = app.staticTexts["rack01State"]
+        let rate = app.staticTexts["rackRate"]
+        let progress = app.staticTexts["rackBankProgress"]
+        let bank = app.staticTexts["rackBank02"]
+        let goal = app.buttons["nextMilestone"]
+        let cpu = app.buttons["model.cpu"]
+        let gpu = app.buttons["model.gpu1"]
+
+        func showRack() {
+            for _ in 0..<8 where !rack.isHittable { app.swipeDown() }
+            XCTAssertTrue(rack.isHittable)
+        }
+
+        XCTAssertEqual(rack.label, "Rack 01 standby")
+        XCTAssertEqual(rate.label, "0 Tokens per second")
+        XCTAssertEqual(progress.label, "Bank 02: 0 of 10 models")
+        XCTAssertFalse(bank.exists)
+        reveal(cpu)
+        cpu.tap()
+        XCTAssertTrue(cpu.label.contains("owned 1"))
+
+        showRack()
+        XCTAssertEqual(rack.label, "Rack 01 online")
+        XCTAssertEqual(rate.label, "0.1 Tokens per second")
+        XCTAssertEqual(progress.label, "Bank 02: 1 of 10 models")
+        reveal(cpu)
+        for _ in 0..<8 { cpu.tap() }
+        XCTAssertTrue(cpu.label.contains("owned 9"))
+        showRack()
+        XCTAssertEqual(progress.label, "Bank 02: 9 of 10 models")
+        XCTAssertFalse(bank.exists)
+
+        reveal(gpu)
+        gpu.tap()
+        XCTAssertTrue(gpu.label.contains("owned 1"))
+        XCTAssertFalse(app.staticTexts["milestoneHeadline"].exists)
+        showRack()
+        XCTAssertEqual(bank.label, "Bank 02 online")
+        XCTAssertEqual(rate.label, "2.4 Tokens per second")
+        XCTAssertEqual(goal.value as? String, "9 of 10, 1 more for 2 times model output")
+
+        app.terminate()
+        app.launchArguments = ["--uitesting"]
+        app.launch()
+        XCTAssertTrue(bank.waitForExistence(timeout: 5))
+        XCTAssertEqual(bank.label, "Bank 02 online")
+        XCTAssertEqual(rate.label, "2.4 Tokens per second")
+        let hype = app.buttons["hypeCycle"]
+        reveal(hype)
+        hype.tap()
+        showRack()
+        XCTAssertEqual(rate.label, "4.8 Tokens per second")
+    }
+
+    func testUnaffordableModelRetainsAccessibleStats() {
+        launch()
+        app.buttons["nextMilestone"].tap()
+        let stats = app.descendants(matching: .any)["modelStats.cpu"].firstMatch
+        XCTAssertTrue(stats.isHittable)
+        XCTAssertTrue(stats.label.contains("Tokens/sec"))
+        XCTAssertTrue(stats.label.contains("0/10"))
+        XCTAssertFalse(app.buttons["model.cpu"].isEnabled)
     }
 
     func testBulkBuyAndPreview() {
@@ -88,6 +178,23 @@ final class GameUITests: XCTestCase {
         XCTAssertFalse(boost.isEnabled)
     }
 
+    func testWelcomeCardCanBeDismissed() {
+        launch(seed: true)
+        let buy = app.buttons["model.gpu1"]
+        reveal(buy)
+        buy.tap()
+        XCTAssertTrue(buy.label.contains("owned 1"))
+        app.terminate()
+        app.launchArguments = ["--uitesting", "--offline-save"]
+        app.launch()
+        let dismiss = app.buttons["dismissWelcome"]
+        XCTAssertTrue(dismiss.waitForExistence(timeout: 5))
+        XCTAssertEqual(dismiss.label, "Dismiss welcome-back card")
+        dismiss.tap()
+        XCTAssertFalse(app.staticTexts["offlineAmount"].exists)
+        XCTAssertTrue(app.buttons["prompt"].isHittable)
+    }
+
     func testFundingRound() {
         launch(seed: true)
         app.buttons["fundingRound"].tap()
@@ -117,10 +224,14 @@ final class GameUITests: XCTestCase {
 
     func testDemoDayMilestoneAndKeepBuilding() {
         launch(seed: true)
-        let selector = app.segmentedControls["bulkSelector"]
-        reveal(selector)
-        selector.buttons["x10"].tap()
-        app.buttons["model.cpu"].tap()
+        let ten = app.segmentedControls["bulkSelector"].buttons["x10"]
+        reveal(ten)
+        ten.tap()
+        XCTAssertTrue(ten.isSelected)
+        let cpu = app.buttons["model.cpu"]
+        reveal(cpu)
+        cpu.tap()
+        XCTAssertTrue(cpu.label.contains("owned 10"))
         let review = app.buttons["Review Funding"]
         for _ in 0..<4 where !review.isHittable { app.swipeDown() }
         review.tap()
