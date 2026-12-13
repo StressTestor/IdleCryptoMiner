@@ -21,12 +21,57 @@ struct ModelPurchaseReceipt {
     let multiplier: Decimal
 }
 
+struct LabRackProgress {
+    static let bankThreshold = 10
+    let ownedTowardBank: Int
+
+    init(ownedCounts: [Int]) {
+        ownedTowardBank = ownedCounts.reduce(0) { total, count in
+            min(Self.bankThreshold, total + min(Self.bankThreshold, max(0, count)))
+        }
+    }
+
+    var isOnline: Bool { ownedTowardBank > 0 }
+    var hasSecondBank: Bool { ownedTowardBank == Self.bankThreshold }
+}
+
 struct PromptConsole: View {
     let reward: Decimal
     let receipt: PromptReceipt
+    let rack: LabRackProgress
+    let rate: Decimal
+    let milestone: OwnedHardware?
     let onTap: () -> Void
+    let openModel: (OwnedHardware) -> Void
+
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
+        VStack(spacing: 12) {
+            if typeSize.isAccessibilitySize {
+                VStack(spacing: 12) { promptControls; rackDisplay }
+            } else {
+                HStack(spacing: 12) { promptControls; rackDisplay }
+            }
+
+            if let milestone {
+                MilestoneShortcut(model: milestone) { openModel(milestone) }
+            }
+        }
+        .foregroundStyle(.white)
+        .padding(14)
+        .background {
+            RoundedRectangle(cornerRadius: 22)
+                .fill(RadialGradient(colors: [.terminalGreen.opacity(0.11), .panel],
+                                     center: .top, startRadius: 4, endRadius: 225))
+        }
+        .overlay {
+            RoundedRectangle(cornerRadius: 22).strokeBorder(Color.terminalGreen.opacity(0.24))
+                .allowsHitTesting(false)
+        }
+    }
+
+    private var promptControls: some View {
         VStack(spacing: 10) {
             Button(action: onTap) {
                 VStack(spacing: 5) {
@@ -56,17 +101,11 @@ struct PromptConsole: View {
                 .background(Color.minerBackground, in: Capsule())
                 .accessibilityIdentifier("promptReceipt")
         }
-        .foregroundStyle(.white)
-        .padding(14)
-        .background {
-            RoundedRectangle(cornerRadius: 22)
-                .fill(RadialGradient(colors: [.terminalGreen.opacity(0.11), .panel],
-                                     center: .top, startRadius: 4, endRadius: 225))
-        }
-        .overlay {
-            RoundedRectangle(cornerRadius: 22).strokeBorder(Color.terminalGreen.opacity(0.24))
-                .allowsHitTesting(false)
-        }
+    }
+
+    private var rackDisplay: some View {
+        LabRackDisplay(progress: rack, rate: rate)
+            .frame(maxWidth: .infinity)
     }
 
     private func tokenAmount(_ amount: Decimal) -> String {
@@ -97,6 +136,78 @@ struct PromptConsole: View {
                 .offset(x: 38, y: -41)
         }
         .frame(width: 118, height: 118)
+    }
+}
+
+private struct LabRackDisplay: View {
+    let progress: LabRackProgress
+    let rate: Decimal
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    private var rackTint: Color { progress.isOnline ? .terminalGreen : .consoleSecondary }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 7) {
+            Text("RACK 01")
+                .font(.caption.monospaced().bold())
+                .foregroundStyle(.white)
+                .accessibilityAddTraits(.isHeader)
+            VStack(spacing: 3) {
+                ForEach(0..<3) { _ in blade(tint: rackTint, powered: progress.isOnline) }
+            }
+            .accessibilityHidden(true)
+            Text(progress.isOnline ? "ONLINE" : "STANDBY")
+                .font(.caption2.monospaced().bold())
+                .foregroundStyle(rackTint)
+                .accessibilityLabel(progress.isOnline ? "Rack 01 online" : "Rack 01 standby")
+                .accessibilityIdentifier("rack01State")
+            Text("+\(readableTokens(rate)) Tokens/sec")
+                .font(.caption.monospaced().bold())
+                .foregroundStyle(rackTint)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityLabel("\(readableTokens(rate)) Tokens per second")
+                .accessibilityIdentifier("rackRate")
+
+            if progress.hasSecondBank {
+                VStack(alignment: .leading, spacing: 4) {
+                    blade(tint: .milestoneAmber, powered: true)
+                        .accessibilityHidden(true)
+                    Text("BANK 02 ONLINE")
+                        .font(.caption2.monospaced().bold())
+                        .accessibilityLabel("Bank 02 online")
+                        .accessibilityIdentifier("rackBank02")
+                }
+                .foregroundStyle(Color.milestoneAmber)
+            } else {
+                Text("BANK 02  \(progress.ownedTowardBank)/\(LabRackProgress.bankThreshold)")
+                    .font(.caption2.monospaced())
+                    .foregroundStyle(Color.consoleSecondary)
+                    .accessibilityLabel("Bank 02: \(progress.ownedTowardBank) of \(LabRackProgress.bankThreshold) models")
+                    .accessibilityIdentifier("rackBankProgress")
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(10)
+        .background(Color.minerBackground, in: RoundedRectangle(cornerRadius: 12))
+        .overlay {
+            RoundedRectangle(cornerRadius: 12).strokeBorder(rackTint.opacity(progress.isOnline ? 0.45 : 0.18))
+                .allowsHitTesting(false)
+        }
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.25), value: progress.isOnline)
+    }
+
+    private func blade(tint: Color, powered: Bool) -> some View {
+        HStack(spacing: 3) {
+            Capsule().fill(tint.opacity(powered ? 0.75 : 0.18)).frame(width: 18, height: 3)
+            Spacer(minLength: 2)
+            ForEach(0..<3) { index in
+                Circle().fill(tint.opacity(powered ? 1 - Double(index) * 0.23 : 0.28))
+                    .frame(width: 4, height: 4)
+            }
+        }
+        .padding(.horizontal, 6)
+        .frame(height: 11)
+        .background(tint.opacity(powered ? 0.17 : 0.07), in: RoundedRectangle(cornerRadius: 4))
     }
 }
 

@@ -52,6 +52,62 @@ final class GameUITests: XCTestCase {
         XCTAssertEqual(app.staticTexts["milestoneHeadline"].label, "Lab bulletin: GPUs request a corner office")
     }
 
+    func testRackPowersUpAndMixedFleetUnlocksSecondBankAcrossRelaunch() {
+        launch(seed: true)
+        let rack = app.staticTexts["rack01State"]
+        let rate = app.staticTexts["rackRate"]
+        let progress = app.staticTexts["rackBankProgress"]
+        let bank = app.staticTexts["rackBank02"]
+        let goal = app.buttons["nextMilestone"]
+        let cpu = app.buttons["model.cpu"]
+        let gpu = app.buttons["model.gpu1"]
+
+        func showRack() {
+            for _ in 0..<8 where !rack.isHittable { app.swipeDown() }
+            XCTAssertTrue(rack.isHittable)
+        }
+
+        XCTAssertEqual(rack.label, "Rack 01 standby")
+        XCTAssertEqual(rate.label, "0 Tokens per second")
+        XCTAssertEqual(progress.label, "Bank 02: 0 of 10 models")
+        XCTAssertFalse(bank.exists)
+        reveal(cpu)
+        cpu.tap()
+        XCTAssertTrue(cpu.label.contains("owned 1"))
+
+        showRack()
+        XCTAssertEqual(rack.label, "Rack 01 online")
+        XCTAssertEqual(rate.label, "0.1 Tokens per second")
+        XCTAssertEqual(progress.label, "Bank 02: 1 of 10 models")
+        reveal(cpu)
+        for _ in 0..<8 { cpu.tap() }
+        XCTAssertTrue(cpu.label.contains("owned 9"))
+        showRack()
+        XCTAssertEqual(progress.label, "Bank 02: 9 of 10 models")
+        XCTAssertFalse(bank.exists)
+
+        reveal(gpu)
+        gpu.tap()
+        XCTAssertTrue(gpu.label.contains("owned 1"))
+        XCTAssertFalse(app.staticTexts["milestoneHeadline"].exists)
+        showRack()
+        XCTAssertEqual(bank.label, "Bank 02 online")
+        XCTAssertEqual(rate.label, "2.4 Tokens per second")
+        XCTAssertEqual(goal.value as? String, "9 of 10, 1 more for 2 times model output")
+
+        app.terminate()
+        app.launchArguments = ["--uitesting"]
+        app.launch()
+        XCTAssertTrue(bank.waitForExistence(timeout: 5))
+        XCTAssertEqual(bank.label, "Bank 02 online")
+        XCTAssertEqual(rate.label, "2.4 Tokens per second")
+        let hype = app.buttons["hypeCycle"]
+        reveal(hype)
+        hype.tap()
+        showRack()
+        XCTAssertEqual(rate.label, "4.8 Tokens per second")
+    }
+
     func testUnaffordableModelRetainsAccessibleStats() {
         launch()
         app.buttons["nextMilestone"].tap()

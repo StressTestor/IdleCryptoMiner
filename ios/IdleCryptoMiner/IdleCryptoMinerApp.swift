@@ -637,12 +637,15 @@ struct GameView: View {
                         }
                     }
 
-                    PromptConsole(reward: store.promptReward(at: now), receipt: promptReceipt, onTap: sendPrompt)
-
-                    if let model = nextMilestoneModel {
-                        MilestoneShortcut(model: model) {
-                            showModel(model.id, in: scroll)
-                        }
+                    PromptConsole(
+                        reward: store.promptReward(at: now),
+                        receipt: promptReceipt,
+                        rack: LabRackProgress(ownedCounts: store.ownedHardware.map(\.count)),
+                        rate: store.productionRate(at: now),
+                        milestone: nextMilestoneModel,
+                        onTap: sendPrompt
+                    ) { model in
+                        showModel(model.id, in: scroll)
                     }
 
                     actionButtons
