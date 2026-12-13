@@ -18,6 +18,9 @@ private val lastMillionKey = longPreferencesKey("last_million_seconds")
 private val bestMillionKey = longPreferencesKey("best_million_seconds")
 private val winterBalanceKey = stringPreferencesKey("winter_balance")
 private val winterCountsKey = stringPreferencesKey("winter_models")
+private val researchKey = stringPreferencesKey("research_branch")
+private val charterKey = booleanPreferencesKey("public_charter")
+private val benchmarkBestKey = stringPreferencesKey("benchmark_best")
 
 internal fun Preferences.readCareer(save: SaveData, now: Long): Career = Career(
     mandate = decodeChoice(this[mandateKey], Mandate.STANDARD),
@@ -29,6 +32,8 @@ internal fun Preferences.readCareer(save: SaveData, now: Long): Career = Career(
     firstMillionSeconds = this[firstMillionKey]?.takeIf { it >= 0L },
     lastMillionSeconds = this[lastMillionKey]?.takeIf { it >= 0L },
     bestMillionSeconds = this[bestMillionKey]?.takeIf { it >= 0L },
+    research = ResearchBranch.entries.firstOrNull { it.name == this[researchKey] },
+    chartered = this[charterKey] ?: false,
 )
 
 internal fun MutablePreferences.writeCareer(career: Career) {
@@ -41,6 +46,8 @@ internal fun MutablePreferences.writeCareer(career: Career) {
     setOrRemove(firstMillionKey, career.firstMillionSeconds)
     setOrRemove(lastMillionKey, career.lastMillionSeconds)
     setOrRemove(bestMillionKey, career.bestMillionSeconds)
+    setOrRemove(researchKey, career.research?.name)
+    this[charterKey] = career.chartered
 }
 
 internal fun Preferences.readWinter(): WinterLab? = this[winterBalanceKey]?.let {
@@ -50,6 +57,12 @@ internal fun Preferences.readWinter(): WinterLab? = this[winterBalanceKey]?.let 
 internal fun MutablePreferences.writeWinter(winter: WinterLab?) {
     setOrRemove(winterBalanceKey, winter?.balance?.toString())
     setOrRemove(winterCountsKey, winter?.let { serializeUpgradeCounts(it.counts) })
+}
+
+internal fun Preferences.readBenchmarkBest(): Big? = this[benchmarkBestKey]?.let { parseBig(it) }
+
+internal fun MutablePreferences.writeBenchmarkBest(score: Big?) {
+    setOrRemove(benchmarkBestKey, score?.toString())
 }
 
 private fun <T> MutablePreferences.setOrRemove(key: Preferences.Key<T>, value: T?) {

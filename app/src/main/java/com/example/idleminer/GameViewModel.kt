@@ -53,6 +53,12 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
     val winter = _winter.asStateFlow()
     private val _mode = MutableStateFlow(LabMode.MAIN)
     val mode = _mode.asStateFlow()
+    private val _benchmark = MutableStateFlow(Benchmark())
+    val benchmark = _benchmark.asStateFlow()
+    private val _benchmarkBest = MutableStateFlow<Big?>(null)
+    val benchmarkBest = _benchmarkBest.asStateFlow()
+    private val _sandbox = MutableStateFlow<SaveData?>(null)
+    val sandbox = _sandbox.asStateFlow()
 
     private val dataStore = application.dataStore
     private var foreground = false
@@ -61,6 +67,8 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
     private var lastSaveElapsed = 0L
     private var boostEndElapsed = 0L
     private var winterCreditedElapsed = 0L
+    private var sandboxCreditedElapsed = 0L
+    private var sandboxBoostEndElapsed = 0L
 
     init {
         viewModelScope.launch {
@@ -71,6 +79,7 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
             )
             _lab.value = loaded.copy(career = prefs.readCareer(loaded, System.currentTimeMillis())).unlockPitchSlides()
             _winter.value = prefs.readWinter()
+            _benchmarkBest.value = prefs.readBenchmarkBest()
             _muted.value = prefs[mutedKey] ?: false
             awaySinceWall = _lab.value.lastSaveWallMs
             _isLoading.value = false
@@ -81,6 +90,7 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
                 val now = SystemClock.elapsedRealtime()
                 creditForeground(now, reinvest = true)
                 creditWinter(now)
+                creditSandbox(now)
                 if (now - lastSaveElapsed >= SAVE_INTERVAL_MS) saveGame()
             }
         }
@@ -97,6 +107,7 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
         if (!_isLoading.value) {
             creditForeground()
             creditWinter()
+            creditSandbox()
             awaySinceWall = System.currentTimeMillis()
             saveGame(awaySinceWall)
         }
@@ -109,6 +120,7 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
         val save = _lab.value
         lastCreditedElapsed = elapsed
         winterCreditedElapsed = elapsed
+        sandboxCreditedElapsed = elapsed
         boostEndElapsed = if (save.boostEndWallMs > wall) {
             elapsed + (save.boostEndWallMs - wall).coerceAtMost(BOOST_DURATION_MS)
         } else 0L
@@ -151,7 +163,7 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
     fun buyUpgrade(upgradeId: String, quantity: Int = 1) {
         creditForeground()
         val save = _lab.value
-        val model = GameCatalog.withCounts(save.counts).firstOrNull { it.id == upgradeId } ?: return
+        val model = save.pricedModels().firstOrNull { it.id == upgradeId } ?: return
         changeLab { it.buyModels(model, quantity) }
     }
 
@@ -176,9 +188,9 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
         changeLab { it.copy(boostEndWallMs = wall + BOOST_DURATION_MS) }
     }
 
-    fun prestige(mandate: Mandate) {
+    fun prestige(mandate: Mandate, research: ResearchBranch?) {
         creditForeground()
-        val (next, report) = _lab.value.fund(mandate, System.currentTimeMillis()) ?: return
+        val (next, report) = _lab.value.fund(mandate, System.currentTimeMillis(), research) ?: return
         boostEndElapsed = 0L
         lastCreditedElapsed = SystemClock.elapsedRealtime()
         changeLab { next }
@@ -188,6 +200,23 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
     fun dismissRecap() { _recap.value = null }
 
     fun setOps(settings: OpsSettings) = changeLab { it.copy(career = it.career.copy(ops = settings)) }
+
+    fun chooseResearch(branch: ResearchBranch) {
+        creditForeground()
+        changeLab {
+            if (!it.researchUnlocked || it.career.research != null) it
+            else it.copy(career = it.career.copy(research = branch))
+        }
+    }
+
+    fun ipo() {
+        creditForeground()
+        val now = System.currentTimeMillis()
+        val listed = _lab.value.goPublic(now) ?: return
+        boostEndElapsed = 0L
+        lastCreditedElapsed = SystemClock.elapsedRealtime()
+        changeLab { listed }
+    }
 
     fun openWinter() {
         if (_winter.value == null) _winter.value = WinterLab()
@@ -225,7 +254,73 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
             creditWinter()
             saveGame()
         }
+        if (_mode.value == LabMode.SANDBOX) _sandbox.value = null
         _mode.value = LabMode.MAIN
+    }
+
+    fun openBenchmark() {
+        _benchmark.value = Benchmark()
+        _mode.value = LabMode.BENCHMARK
+    }
+
+    fun promptBenchmark() = changeBenchmark { it.prompt() }
+
+    fun buyBenchmark(id: String) = changeBenchmark { it.buy(id) }
+
+    private inline fun changeBenchmark(action: (Benchmark) -> Benchmark) {
+        if (_mode.value != LabMode.BENCHMARK) return
+        val before = _benchmark.value
+        val after = action(before)
+        _benchmark.value = after
+        if (!before.finished && after.finished) {
+            val best = _benchmarkBest.value
+            if (best == null || after.score > best) {
+                _benchmarkBest.value = after.score
+                saveGame()
+            }
+        }
+    }
+
+    fun openSandbox() {
+        if (!_lab.value.researchUnlocked) return
+        creditForeground()
+        val now = SystemClock.elapsedRealtime()
+        sandboxCreditedElapsed = now
+        sandboxBoostEndElapsed = boostEndElapsed
+        _sandbox.value = _lab.value.sandboxCopy()
+        _mode.value = LabMode.SANDBOX
+    }
+
+    private fun creditSandbox(now: Long = SystemClock.elapsedRealtime()) {
+        if (!foreground || _mode.value != LabMode.SANDBOX) return
+        val save = _sandbox.value ?: return
+        val seconds = (now - sandboxCreditedElapsed) / 1000L
+        if (seconds <= 0L) return
+        val end = sandboxCreditedElapsed + seconds * 1000L
+        val boosted = boostedSecondsIn(sandboxCreditedElapsed, end, sandboxBoostEndElapsed)
+        _sandbox.value = save.credit(accrue(save.production(), seconds, boosted), System.currentTimeMillis())
+        sandboxCreditedElapsed = end
+    }
+
+    fun sandboxPrompt() = changeSandbox {
+        it.credit(it.promptValue(SystemClock.elapsedRealtime() < sandboxBoostEndElapsed), System.currentTimeMillis())
+    }
+
+    fun sandboxBuyModel(id: String) = changeSandbox { save ->
+        val model = save.pricedModels().firstOrNull { it.id == id } ?: return@changeSandbox save
+        save.buyModels(model, 1)
+    }
+
+    fun sandboxBuyContract(contract: ComputeContract) = changeSandbox { it.buyContract(contract) }
+
+    fun sandboxMandate(mandate: Mandate) = changeSandbox { it.copy(career = it.career.copy(mandate = mandate)) }
+
+    fun sandboxResearch(research: ResearchBranch?) = changeSandbox { it.copy(career = it.career.copy(research = research)) }
+
+    private inline fun changeSandbox(action: (SaveData) -> SaveData) {
+        if (_mode.value != LabMode.SANDBOX) return
+        creditSandbox()
+        _sandbox.value = _sandbox.value?.let(action)
     }
 
     fun dismissWelcome() {
@@ -241,6 +336,10 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
         if (_isLoading.value) return
         _lab.value = SaveData(career = Career(runStartedAt = System.currentTimeMillis()))
         _winter.value = null
+        _benchmarkBest.value = null
+        _benchmark.value = Benchmark()
+        _sandbox.value = null
+        _mode.value = LabMode.MAIN
         _recap.value = null
         _welcome.value = null
         boostEndElapsed = 0L
@@ -261,6 +360,7 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
         lastSaveElapsed = SystemClock.elapsedRealtime()
         val save = _lab.value
         val winter = _winter.value
+        val benchmarkBest = _benchmarkBest.value
         val muted = _muted.value
         viewModelScope.launch {
             runCatching {
@@ -278,6 +378,7 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
                     prefs[demoKey] = save.demo.name
                     prefs.writeCareer(save.career)
                     prefs.writeWinter(winter)
+                    prefs.writeBenchmarkBest(benchmarkBest)
                 }
             }
         }

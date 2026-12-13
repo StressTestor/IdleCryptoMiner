@@ -1,9 +1,11 @@
 package com.example.idleminer
 
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.background
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -32,18 +34,27 @@ internal fun LabMenuButton(title: String, detail: String, enabled: Boolean = tru
 }
 
 @Composable
-internal fun FundingDialog(lab: SaveData, onClose: () -> Unit, onFund: (Mandate) -> Unit) {
+internal fun FundingDialog(lab: SaveData, onClose: () -> Unit, onFund: (Mandate, ResearchBranch?) -> Unit) {
     var choice by rememberSaveable { mutableStateOf(lab.career.mandate) }
+    var research by rememberSaveable { mutableStateOf(lab.career.research) }
     val gain = prestigeCoinsFor(lab.runEarned).coerceAtMost(Long.MAX_VALUE - lab.prestigeCoins)
     LabDialog("Funding Round", onClose) {
         Text("Bank $gain VC Billions for a total ×${exactTokens(prestigeMultiplier(lab.prestigeCoins + gain))} production from VC.")
         Text("This resets Tokens, models, Contracts, and Hype Cycle. Your Pitch Deck and Ops settings stay.")
         Text("Investor Mandate", style = MaterialTheme.typography.titleSmall)
         Text("Pick one for the next run. Change it at another Funding Round at no VC cost.")
-        Mandate.entries.forEach { mandate ->
-            ChoiceRow(mandate.title, mandate.detail, choice == mandate) { choice = mandate }
+        Column(Modifier.selectableGroup()) {
+            Mandate.entries.forEach { mandate ->
+                ChoiceRow(mandate.title, mandate.detail, choice == mandate) { choice = mandate }
+            }
         }
-        Button(onClick = { onFund(choice) }, enabled = gain > 0, modifier = Modifier.fillMaxWidth()) {
+        if (lab.career.chartered) {
+            Text("Research for the next run", style = MaterialTheme.typography.titleSmall)
+            ResearchChoices(research, onSelect = { research = it })
+        } else if (lab.career.research != null) {
+            Text("This run’s Research Branch will reset.")
+        }
+        Button(onClick = { onFund(choice, research) }, enabled = gain > 0, modifier = Modifier.fillMaxWidth()) {
             Text("Start Funding Round")
         }
     }
@@ -120,7 +131,7 @@ internal fun OpsDialog(settings: OpsSettings, onClose: () -> Unit, onSave: (OpsS
 
 @Composable
 internal fun SideLabScreen(title: String, onExit: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
-    Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.systemBars)
+    Column(Modifier.fillMaxSize().background(DarkBackground).windowInsetsPadding(WindowInsets.systemBars)
         .verticalScroll(rememberScrollState()).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)) {
         TextButton(onClick = onExit) { Text("Back to main lab") }
@@ -132,7 +143,7 @@ internal fun SideLabScreen(title: String, onExit: () -> Unit, content: @Composab
 @Composable
 internal fun WinterScreen(winter: WinterLab, onExit: () -> Unit, onPrompt: () -> Unit, onBuy: (String) -> Unit) {
     SideLabScreen("AI Winter Lab", onExit) {
-        Text("The compute budget froze: models cost 50% more and produce half as much. This lab only runs while open. Your main lab is unaffected.")
+        Text("The compute budget froze: models produce half as much. The first three tiers cost ×1.5 and higher tiers cost ×2.25, favoring smaller models. This lab pauses when you leave.")
         Text("${displayRate(winter.balance)} Tokens · ${displayRate(winter.rate)}/sec")
         Button(onClick = onPrompt, modifier = Modifier.fillMaxWidth()) { Text("Prompt · +${displayRate(winter.perPrompt)}") }
         winter.models.forEach { model ->

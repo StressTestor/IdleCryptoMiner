@@ -44,7 +44,12 @@ internal fun SaveData.nextModelTarget(): ModelTarget? =
 
 internal fun SaveData.modelRate(upgrade: Upgrade): Big = upgrade.currentRate.multiply(
     if (contracts.any { it.modelId == upgrade.id }) big(2) else BigDecimal.ONE, MC,
-)
+).multiply(career.research?.rate ?: BigDecimal.ONE, MC)
+
+internal fun SaveData.pricedModels(): List<Upgrade> {
+    val factor = career.research?.modelCost ?: BigDecimal.ONE
+    return GameCatalog.withCounts(counts).map { it.copy(baseCost = it.baseCost.multiply(factor, MC)) }
+}
 
 internal fun SaveData.basePassive(): Big =
     GameCatalog.withCounts(counts).fold(BigDecimal.ZERO) { total, model -> total.add(modelRate(model), MC) }
@@ -55,10 +60,12 @@ internal fun SaveData.production(): Big =
 internal fun SaveData.promptValue(boosted: Boolean): Big =
     tapValue(basePassive(), prestigeMultiplier(prestigeCoins), boosted)
         .multiply(if (ComputeContract.BATCH in contracts) big(2) else BigDecimal.ONE, MC)
+        .multiply(career.research?.prompt ?: BigDecimal.ONE, MC)
 
 internal fun SaveData.contractCost(contract: ComputeContract): Big = (contract.modelId?.let { id ->
     GameCatalog.defaultUpgrades.first { it.id == id }.baseCost.multiply(big(20), MC)
 } ?: big(100)).multiply(career.mandate.contractCost, MC)
+    .multiply(career.research?.contractCost ?: BigDecimal.ONE, MC)
 
 internal fun SaveData.canBuyContract(contract: ComputeContract): Boolean =
     contract !in contracts && (contract.modelId == null || (counts[contract.modelId] ?: 0) > 0) &&
@@ -87,6 +94,22 @@ enum class Mandate(val title: String, val detail: String, val passive: Big = big
     CONTRACTS("Lean Compute", "−25% Compute Contract prices.", contractCost = big("0.75")),
 }
 
+enum class ResearchBranch(
+    val title: String,
+    val detail: String,
+    val modelCost: Big = big(1),
+    val rate: Big = big(1),
+    val prompt: Big = big(1),
+    val contractCost: Big = big(1),
+) {
+    EDGE("Edge Models", "Models cost 20% less but produce 10% fewer Tokens.",
+        modelCost = big("0.8"), rate = big("0.9")),
+    OPEN("Open Weights", "Prompts earn 50% more and Contracts cost 15% less.",
+        prompt = big("1.5"), contractCost = big("0.85")),
+    CLUSTER("Giant Clusters", "Models produce 25% more but cost 15% more.",
+        modelCost = big("1.15"), rate = big("1.25")),
+}
+
 enum class PitchSlide(val title: String, val unlock: String, val line: String, val art: String) {
     FIRST_MODEL("The Prototype", "Buy a model", "A competent demo is a strategic surprise.", "·──◇──·"),
     MILESTONE("The Replication Study", "Own 10 copies of one model", "Our first reproducible result: ten invoices.", "◇◇◇◇◇"),
@@ -107,6 +130,8 @@ data class Career(
     val firstMillionSeconds: Long? = null,
     val lastMillionSeconds: Long? = null,
     val bestMillionSeconds: Long? = null,
+    val research: ResearchBranch? = null,
+    val chartered: Boolean = false,
 )
 
 data class FundingRecap(
@@ -125,6 +150,7 @@ internal fun SaveData.unlockPitchSlides(): SaveData {
         if (prestigeCoins > 0L || career.rounds > 0) add(PitchSlide.FIRST_FUNDING)
         if (runEarned >= big(PRESTIGE_THRESHOLD) || prestigeCoins > 0L || career.rounds > 0) add(PitchSlide.MILLION)
         if (career.rounds >= 5) add(PitchSlide.FIVE_ROUNDS)
+        if (career.chartered) add(PitchSlide.IPO)
     }
     if (career.slides.containsAll(unlocked)) return this
     return copy(career = career.copy(slides = career.slides + unlocked))
@@ -138,7 +164,11 @@ internal fun SaveData.recordFirstMillion(now: Long): SaveData {
         bestMillionSeconds = minOf(seconds, career.bestMillionSeconds ?: seconds)))
 }
 
-internal fun SaveData.fund(mandate: Mandate, now: Long): Pair<SaveData, FundingRecap>? {
+internal fun SaveData.fund(
+    mandate: Mandate,
+    now: Long,
+    nextResearch: ResearchBranch? = career.research,
+): Pair<SaveData, FundingRecap>? {
     val gained = prestigeCoinsFor(runEarned).coerceAtMost(Long.MAX_VALUE - prestigeCoins)
     if (gained <= 0L) return null
     val bank = prestigeCoins + gained
@@ -150,7 +180,8 @@ internal fun SaveData.fund(mandate: Mandate, now: Long): Pair<SaveData, FundingR
         prestigeCoins = bank,
         demo = if (demo == DemoDay.SKIPPED) demo else DemoDay.COMPLETE,
         career = previous.copy(mandate = mandate, rounds = previous.rounds.coerceAtMost(Int.MAX_VALUE - 1) + 1,
-            runStartedAt = now, firstMillionSeconds = null, lastMillionSeconds = previous.firstMillionSeconds),
+            runStartedAt = now, firstMillionSeconds = null, lastMillionSeconds = previous.firstMillionSeconds,
+            research = nextResearch.takeIf { previous.chartered }),
     ).unlockPitchSlides()
     return next to recap
 }
@@ -161,7 +192,7 @@ internal fun SaveData.autoReinvest(): SaveData {
     var best: Upgrade? = null
     var bestPrice = BigDecimal.ONE
     var bestGain = BigDecimal.ZERO
-    for (model in GameCatalog.withCounts(counts)) {
+    for (model in pricedModels()) {
         if (model.count == Int.MAX_VALUE) continue
         val price = model.bulkCost(1)
         if (price > spendable) continue
@@ -173,4 +204,24 @@ internal fun SaveData.autoReinvest(): SaveData {
         }
     }
     return best?.let { buyModels(it, 1) } ?: this
+}
+
+internal val SaveData.researchUnlocked: Boolean
+    get() = career.rounds > 0 || prestigeCoins > 0L || PitchSlide.FIRST_FUNDING in career.slides
+
+internal const val IPO_ROUNDS = 5
+internal const val IPO_COINS = 25L
+internal val IPO_EARNED: Big = big(10_000_000)
+
+internal val SaveData.ipoAvailable: Boolean
+    get() = !career.chartered && career.rounds >= IPO_ROUNDS && prestigeCoins >= IPO_COINS && runEarned >= IPO_EARNED
+
+internal fun SaveData.goPublic(now: Long): SaveData? {
+    if (!ipoAvailable) return null
+    val preserved = unlockPitchSlides().career
+    return SaveData(
+        demo = demo,
+        career = preserved.copy(chartered = true, runStartedAt = now, firstMillionSeconds = null,
+            lastMillionSeconds = preserved.firstMillionSeconds),
+    ).unlockPitchSlides()
 }

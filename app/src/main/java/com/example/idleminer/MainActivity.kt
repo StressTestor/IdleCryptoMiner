@@ -96,9 +96,12 @@ fun GameScreen(viewModel: GameViewModel) {
     val welcome by viewModel.welcome.collectAsStateWithLifecycle()
     val recap by viewModel.recap.collectAsStateWithLifecycle()
     val winter by viewModel.winter.collectAsStateWithLifecycle()
+    val benchmark by viewModel.benchmark.collectAsStateWithLifecycle()
+    val benchmarkBest by viewModel.benchmarkBest.collectAsStateWithLifecycle()
+    val sandbox by viewModel.sandbox.collectAsStateWithLifecycle()
     val mode by viewModel.mode.collectAsStateWithLifecycle()
     val hash = lab.hash
-    val upgrades = remember(lab.counts) { GameCatalog.withCounts(lab.counts) }
+    val upgrades = remember(lab.counts, lab.career.research) { lab.pricedModels() }
     val boostEndTime = lab.boostEndWallMs
     val prestigeCoins = lab.prestigeCoins
     val runEarned = lab.runEarned
@@ -114,6 +117,8 @@ fun GameScreen(viewModel: GameViewModel) {
     var showLabMenu by remember { mutableStateOf(false) }
     var showDeck by remember { mutableStateOf(false) }
     var showOps by remember { mutableStateOf(false) }
+    var showResearch by remember { mutableStateOf(false) }
+    var showIpo by remember { mutableStateOf(false) }
     val modelAnchors = remember { GameCatalog.defaultUpgrades.associate { it.id to BringIntoViewRequester() } }
     var modelToShow by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(modelToShow) {
@@ -146,9 +151,20 @@ fun GameScreen(viewModel: GameViewModel) {
         return
     }
 
-    if (mode == LabMode.WINTER) {
+    if (mode != LabMode.MAIN) {
         BackHandler { viewModel.closeSideLab() }
-        winter?.let { WinterScreen(it, viewModel::closeSideLab, viewModel::promptWinter, viewModel::buyWinter) }
+        when (mode) {
+            LabMode.WINTER -> winter?.let {
+                WinterScreen(it, viewModel::closeSideLab, viewModel::promptWinter, viewModel::buyWinter)
+            }
+            LabMode.BENCHMARK -> BenchmarkScreen(benchmark, benchmarkBest, viewModel::closeSideLab,
+                viewModel::promptBenchmark, viewModel::buyBenchmark, viewModel::openBenchmark)
+            LabMode.SANDBOX -> sandbox?.let {
+                SandboxScreen(it, now, viewModel::closeSideLab, viewModel::sandboxPrompt, viewModel::sandboxBuyModel,
+                    viewModel::sandboxBuyContract, viewModel::sandboxMandate, viewModel::sandboxResearch)
+            }
+            LabMode.MAIN -> Unit
+        }
         return
     }
 
@@ -221,8 +237,8 @@ fun GameScreen(viewModel: GameViewModel) {
     }
 
     if (showPrestigeDialog) {
-        FundingDialog(lab, onClose = { showPrestigeDialog = false }, onFund = {
-            viewModel.prestige(it)
+        FundingDialog(lab, onClose = { showPrestigeDialog = false }, onFund = { mandate, research ->
+            viewModel.prestige(mandate, research)
             sound.fork()
             showPrestigeDialog = false
         })
@@ -235,6 +251,15 @@ fun GameScreen(viewModel: GameViewModel) {
     if (showOps) OpsDialog(lab.career.ops, onClose = { showOps = false }, onSave = {
         viewModel.setOps(it)
         showOps = false
+    })
+    if (showResearch) ResearchDialog(lab, onClose = { showResearch = false }, onSelect = {
+        viewModel.chooseResearch(it)
+        showResearch = false
+    })
+    if (showIpo) IpoDialog(lab, onClose = { showIpo = false }, onList = {
+        viewModel.ipo()
+        sound.fork()
+        showIpo = false
     })
     if (showLabMenu) {
         LabDialog("Lab tools", onClose = { showLabMenu = false }) {
@@ -250,6 +275,25 @@ fun GameScreen(viewModel: GameViewModel) {
                 else "Resume your separate lab. It pauses when you leave.") {
                 showLabMenu = false
                 viewModel.openWinter()
+            }
+            LabMenuButton("Benchmark Runs", "A fixed 30-decision lab. Only your local best is saved.") {
+                showLabMenu = false
+                viewModel.openBenchmark()
+            }
+            LabMenuButton("Research Branches", lab.career.research?.title
+                ?: if (lab.researchUnlocked) "Choose a strategy for this run." else "Unlocks after your first Funding Round.") {
+                showLabMenu = false
+                showResearch = true
+            }
+            LabMenuButton("IPO", if (lab.career.chartered) "Public charter active."
+                else "Preview what listing will reset and what it unlocks.") {
+                showLabMenu = false
+                showIpo = true
+            }
+            LabMenuButton("Sandbox Lab", if (lab.researchUnlocked) "Experiment on a temporary copy of your lab."
+                else "Unlocks after your first Funding Round.", enabled = lab.researchUnlocked) {
+                showLabMenu = false
+                viewModel.openSandbox()
             }
         }
     }
@@ -285,6 +329,7 @@ fun GameScreen(viewModel: GameViewModel) {
                 color = ForkCyan
             )
         }
+        if (lab.career.chartered) Text("Public charter active", color = ForkCyan)
 
         welcome?.let { report ->
             WelcomeCard(report, onDismiss = viewModel::dismissWelcome, onShowModel = { id ->
