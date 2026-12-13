@@ -224,10 +224,14 @@ final class GameUITests: XCTestCase {
 
     func testDemoDayMilestoneAndKeepBuilding() {
         launch(seed: true)
-        let selector = app.segmentedControls["bulkSelector"]
-        reveal(selector)
-        selector.buttons["x10"].tap()
-        app.buttons["model.cpu"].tap()
+        let ten = app.segmentedControls["bulkSelector"].buttons["x10"]
+        reveal(ten)
+        ten.tap()
+        XCTAssertTrue(ten.isSelected)
+        let cpu = app.buttons["model.cpu"]
+        reveal(cpu)
+        cpu.tap()
+        XCTAssertTrue(cpu.label.contains("owned 10"))
         let review = app.buttons["Review Funding"]
         for _ in 0..<4 where !review.isHittable { app.swipeDown() }
         review.tap()
