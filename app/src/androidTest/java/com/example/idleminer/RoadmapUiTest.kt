@@ -52,7 +52,14 @@ class RoadmapUiTest {
         withGame {
             ui.mainClock.autoAdvance = false
             try {
-                repeat(10) { ui.onNodeWithTag("promptReactor").performClick() }
+                ui.onNodeWithTag("promptReactor").performTouchInput {
+                    repeat(10) {
+                        down(center)
+                        advanceEventTime(70)
+                        up()
+                        advanceEventTime(120)
+                    }
+                }
                 ui.mainClock.advanceTimeByFrame()
                 ui.onNodeWithTag("promptReceipt").assertTextEquals("+10 Tokens")
                 ui.mainClock.advanceTimeBy(1400)
