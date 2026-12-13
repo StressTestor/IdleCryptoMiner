@@ -537,32 +537,34 @@ private struct IPOView: View {
 
     var body: some View {
         Form {
-            Section("Requirements") {
-                LabeledContent("Funding Rounds", value: "\(store.roadmap.fundingRounds) / 5")
-                LabeledContent("VC Billions", value: "\(store.prestigeCores) / 25")
-                LabeledContent("Current run earnings", value: "\(formatHash(store.runEarned)) / 10M")
-            }
-            Section("What carries forward") {
-                Text("Gain one charter. A charter lets your chosen Research Branch survive every future Funding Round.")
-                Text("Keep your Pitch Deck, side labs, records, funding history and Ops settings.")
-                LabeledContent("Charters owned", value: "\(store.roadmap.charters)")
-            }
-            Section("What resets") {
-                Text("Lose all \(store.prestigeCores) VC Billions and their boost. Tokens, models, contracts, Hype and the Investor Mandate also reset.")
-                if store.roadmap.charters == 0 {
+            if store.roadmap.charters > 0 {
+                Section("Charter active") {
+                    Label("Already listed", systemImage: "checkmark.circle.fill")
+                    Text("At each future Funding Round, you can keep your Research Branch or choose a new one.")
+                }
+            } else {
+                Section("Requirements") {
+                    LabeledContent("Funding Rounds", value: "\(store.roadmap.fundingRounds) / 5")
+                    LabeledContent("VC Billions", value: "\(store.prestigeCores) / 25")
+                    LabeledContent("Current run earnings", value: "\(formatHash(store.runEarned)) / 10M")
+                }
+                Section("What carries forward") {
+                    Text("Gain one charter. A charter lets your chosen Research Branch survive every future Funding Round.")
+                    Text("Keep your Pitch Deck, side labs, records, funding history and Ops settings.")
+                }
+                Section("What resets") {
+                    Text("Lose all \(vcBillionsLabel(store.prestigeCores)) and the VC boost. Tokens, models, contracts, Hype and the Investor Mandate also reset.")
                     Button("Take the Lab Public", role: .destructive) { confirm = true }
                         .disabled(!store.canIPO)
                         .accessibilityIdentifier("openIPOConfirmation")
-                } else {
-                    Label("Already listed", systemImage: "checkmark.circle.fill")
                 }
             }
         }
-        .navigationTitle("IPO Preview")
+        .navigationTitle(store.roadmap.charters > 0 ? "IPO" : "IPO Preview")
         .confirmationDialog("Start an IPO?", isPresented: $confirm, titleVisibility: .visible) {
             Button("Confirm IPO", role: .destructive) { finished = store.incorporate() }
         } message: {
-            Text("Trade your current run and all \(store.prestigeCores) VC Billions for a charter.")
+            Text("Trade your current run and all \(vcBillionsLabel(store.prestigeCores)) for a charter.")
         }
         .alert("Charter granted", isPresented: $finished) {
             Button("Done", role: .cancel) {}

@@ -194,6 +194,8 @@ final class GameUITests: XCTestCase {
         XCTAssertTrue(app.alerts["Charter granted"].waitForExistence(timeout: 5))
         app.alerts.buttons["Done"].tap()
         XCTAssertTrue(app.staticTexts["Already listed"].exists)
+        XCTAssertTrue(app.staticTexts["Charter active"].exists)
+        XCTAssertFalse(app.staticTexts["What resets"].exists)
     }
 
     func testResetProgress() {
