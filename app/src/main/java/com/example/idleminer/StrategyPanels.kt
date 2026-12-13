@@ -46,7 +46,10 @@ internal fun ResearchDialog(lab: SaveData, onClose: () -> Unit, onSelect: (Resea
 
 @Composable
 internal fun IpoDialog(lab: SaveData, onClose: () -> Unit, onList: () -> Unit) {
-    LabDialog("IPO", onClose) {
+    val confirm: (@Composable () -> Unit)? = if (lab.ipoAvailable) {
+        { Button(onClick = onList, modifier = Modifier.testTag("confirmIpo")) { Text("List the lab") } }
+    } else null
+    LabDialog("IPO", onClose, confirm = confirm) {
         if (lab.career.chartered) {
             Text("Your public charter is active. You can carry, switch, or clear your Research Branch at every Funding Round.")
         } else {
@@ -57,9 +60,6 @@ internal fun IpoDialog(lab: SaveData, onClose: () -> Unit, onList: () -> Unit) {
             Text("Tokens earned this run: ${formatBig(lab.runEarned)} / ${formatBig(IPO_EARNED)}")
             Text("Listing clears all ${lab.prestigeCoins} banked VC Billions, unbanked funding, Tokens, models, Contracts, and Hype Cycle.")
             Text("Your current Research Branch, Mandate, Pitch Deck, Ops settings, and side-lab progress stay.")
-            Button(onClick = onList, enabled = lab.ipoAvailable, modifier = Modifier.fillMaxWidth().testTag("confirmIpo")) {
-                Text("List the lab")
-            }
         }
     }
 }
@@ -117,7 +117,9 @@ internal fun SandboxScreen(
         OutlinedButton(onClick = { showContracts = true }, modifier = Modifier.fillMaxWidth()) { Text("Compute Contracts") }
         lab.pricedModels().forEach { model ->
             val cost = model.bulkCost(1)
-            UpgradeItem(model, lab.hash >= cost && model.count < Int.MAX_VALUE, cost = cost) { onBuy(model.id) }
+            UpgradeItem(model, lab.hash >= cost && model.count < Int.MAX_VALUE, cost = cost,
+                ownedRate = lab.modelRate(model).multiply(prestigeMultiplier(lab.prestigeCoins), MC)
+                    .multiply(lab.career.mandate.passive, MC)) { onBuy(model.id) }
         }
     }
     if (showContracts) ContractsDialog(lab, now, { showContracts = false }, onContract)

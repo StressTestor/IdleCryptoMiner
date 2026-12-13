@@ -20,9 +20,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -110,20 +110,26 @@ fun GameScreen(viewModel: GameViewModel) {
 
     val pendingCores = prestigeCoinsFor(runEarned)
     val multiplier = prestigeMultiplier(prestigeCoins)
-    var showPrestigeDialog by remember { mutableStateOf(false) }
-    var showSettings by remember { mutableStateOf(false) }
-    var showResetConfirm by remember { mutableStateOf(false) }
-    var showContracts by remember { mutableStateOf(false) }
-    var showLabMenu by remember { mutableStateOf(false) }
-    var showDeck by remember { mutableStateOf(false) }
-    var showOps by remember { mutableStateOf(false) }
-    var showResearch by remember { mutableStateOf(false) }
-    var showIpo by remember { mutableStateOf(false) }
+    var showPrestigeDialog by rememberSaveable { mutableStateOf(false) }
+    var showSettings by rememberSaveable { mutableStateOf(false) }
+    var showResetConfirm by rememberSaveable { mutableStateOf(false) }
+    var showContracts by rememberSaveable { mutableStateOf(false) }
+    var showLabMenu by rememberSaveable { mutableStateOf(false) }
+    var showDeck by rememberSaveable { mutableStateOf(false) }
+    var showOps by rememberSaveable { mutableStateOf(false) }
+    var showResearch by rememberSaveable { mutableStateOf(false) }
+    var showIpo by rememberSaveable { mutableStateOf(false) }
+    val mainScroll = rememberScrollState()
     val modelAnchors = remember { GameCatalog.defaultUpgrades.associate { it.id to BringIntoViewRequester() } }
-    var modelToShow by remember { mutableStateOf<String?>(null) }
-    LaunchedEffect(modelToShow) {
-        modelToShow?.let { modelAnchors.getValue(it).bringIntoView() }
-        modelToShow = null
+    val fundingAnchor = remember { BringIntoViewRequester() }
+    val shopAnchor = remember { BringIntoViewRequester() }
+    var destination by remember { mutableStateOf<BringIntoViewRequester?>(null) }
+    LaunchedEffect(destination) {
+        destination?.bringIntoView()
+        destination = null
+    }
+    LaunchedEffect(welcome, mode) {
+        if (welcome != null && mode == LabMode.MAIN) mainScroll.scrollTo(0)
     }
 
     val context = LocalContext.current
@@ -267,7 +273,8 @@ fun GameScreen(viewModel: GameViewModel) {
                 showLabMenu = false
                 showDeck = true
             }
-            LabMenuButton("Ops Crew", "Optional automatic reinvestment above your reserve.") {
+            LabMenuButton("Ops Crew", if (lab.career.ops.enabled) "On · reserve ${exactTokens(lab.career.ops.reserve)} Tokens."
+                else "Off · optional automatic reinvestment.") {
                 showLabMenu = false
                 showOps = true
             }
@@ -303,13 +310,13 @@ fun GameScreen(viewModel: GameViewModel) {
             .fillMaxSize()
             .background(DarkBackground)
             .windowInsetsPadding(WindowInsets.systemBars)
-            .verticalScroll(rememberScrollState())
+            .verticalScroll(mainScroll)
             .padding(16.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        // Header
+        Text("AI BUBBLE · MAIN LAB", style = MaterialTheme.typography.labelLarge, color = ForkCyan)
         Text(
-            text = "${formatBig(hash)} TOKENS",
+            text = "${displayRate(hash)} TOKENS",
             fontSize = 32.sp,
             fontWeight = FontWeight.Bold,
             color = NeonGreen
@@ -319,7 +326,7 @@ fun GameScreen(viewModel: GameViewModel) {
         Text(
             text = "+${displayRate(rate)} Tokens/sec",
             fontSize = 16.sp,
-            color = Color.Gray
+            color = Color.LightGray
         )
 
         if (prestigeCoins > 0) {
@@ -330,19 +337,18 @@ fun GameScreen(viewModel: GameViewModel) {
             )
         }
         if (lab.career.chartered) Text("Public charter active", color = ForkCyan)
+        val strategy = listOfNotNull(lab.career.mandate.title.takeIf { lab.career.mandate != Mandate.STANDARD },
+            lab.career.research?.title)
+        if (strategy.isNotEmpty()) Text(strategy.joinToString(" · "), color = Color.LightGray)
 
         welcome?.let { report ->
             WelcomeCard(report, onDismiss = viewModel::dismissWelcome, onShowModel = { id ->
-                modelToShow = id
+                destination = modelAnchors.getValue(id)
                 viewModel.dismissWelcome()
             })
         }
 
-        if (lab.demo < DemoDay.COMPLETE) {
-            DemoCard(lab.demo, onSkip = viewModel::skipDemo)
-        }
-
-        Spacer(modifier = Modifier.height(24.dp))
+        Spacer(modifier = Modifier.height(12.dp))
 
         // Clicker (Fan)
         FanButton(onClick = {
@@ -352,11 +358,22 @@ fun GameScreen(viewModel: GameViewModel) {
         })
         Text("+${displayRate(lab.promptValue(now < boostEndTime))} per Prompt", color = Color.LightGray)
 
-        Spacer(modifier = Modifier.height(32.dp))
+        if (lab.demo < DemoDay.COMPLETE) {
+            DemoCard(lab.demo, onSkip = viewModel::skipDemo) {
+                if (lab.demo == DemoDay.FUNDING && pendingCores > 0) {
+                    viewModel.reviewFunding()
+                    showPrestigeDialog = true
+                } else {
+                    destination = if (lab.demo == DemoDay.FUNDING) fundingAnchor else shopAnchor
+                }
+            }
+        }
+
+        Spacer(modifier = Modifier.height(16.dp))
 
         // Hype Cycle: free, cooldown-gated boost (no ad). State derived from now.
-        val boostActiveLeft = (boostEndTime - now) / 1000
-        val cooldownLeft = (boostEndTime + BOOST_COOLDOWN_MS - now) / 1000
+        val boostActiveLeft = ((boostEndTime - now).coerceAtLeast(0) + 999) / 1000
+        val cooldownLeft = ((boostEndTime - now + BOOST_COOLDOWN_MS).coerceAtLeast(0) + 999) / 1000
         val isBoostActive = boostActiveLeft > 0
         val onCooldown = !isBoostActive && cooldownLeft > 0
 
@@ -371,7 +388,7 @@ fun GameScreen(viewModel: GameViewModel) {
                 disabledContainerColor = Color.DarkGray,
                 disabledContentColor = NeonGreen
             ),
-            modifier = Modifier.fillMaxWidth().height(50.dp),
+            modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp),
             shape = RoundedCornerShape(8.dp)
         ) {
             Text(
@@ -386,7 +403,7 @@ fun GameScreen(viewModel: GameViewModel) {
         Spacer(modifier = Modifier.height(8.dp))
 
         // Prestige (Funding Round)
-        val canFork = pendingCores >= 1
+        val canFork = pendingCores >= 1 && prestigeCoins < Long.MAX_VALUE
         Button(
             onClick = { if (canFork) { viewModel.reviewFunding(); showPrestigeDialog = true } },
             enabled = canFork,
@@ -396,7 +413,7 @@ fun GameScreen(viewModel: GameViewModel) {
                 disabledContainerColor = Color(0xFF202020),
                 disabledContentColor = Color.Gray
             ),
-            modifier = Modifier.fillMaxWidth().height(50.dp),
+            modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp).bringIntoViewRequester(fundingAnchor),
             shape = RoundedCornerShape(8.dp)
         ) {
             Text(if (canFork) "FUNDING ROUND (+$pendingCores)" else "FUNDING ROUND (LOCKED)")
@@ -411,11 +428,11 @@ fun GameScreen(viewModel: GameViewModel) {
         OutlinedButton(onClick = { showLabMenu = true }, modifier = Modifier.fillMaxWidth()) {
             Text("Lab tools")
         }
-        var bulk by remember { mutableStateOf(1) }
-        Row {
+        var bulk by rememberSaveable { mutableStateOf(1) }
+        Row(Modifier.bringIntoViewRequester(shopAnchor)) {
             listOf(1, 10, 100, 0).forEach { amount ->
                 TextButton(onClick = { bulk = amount }, modifier = Modifier.testTag("bulk.$amount")) {
-                    Text(if (amount == 0) "Max" else "x$amount", color = if (bulk == amount) NeonGreen else Color.Gray)
+                    Text(if (amount == 0) "Max" else "x$amount", color = if (bulk == amount) NeonGreen else Color.LightGray)
                 }
             }
         }
@@ -428,12 +445,13 @@ fun GameScreen(viewModel: GameViewModel) {
             modifier = Modifier.fillMaxWidth()
         ) {
             upgrades.forEach { upgrade ->
-                val quantity = if (bulk == 0) upgrade.maxAffordable(hash) else bulk
+                val quantity = if (bulk == 0) upgrade.maxAffordable(hash) else bulk.coerceAtMost(Int.MAX_VALUE - upgrade.count)
                 val cost = upgrade.bulkCost(quantity.coerceAtLeast(1))
                 Box(Modifier.bringIntoViewRequester(modelAnchors.getValue(upgrade.id))) {
                     UpgradeItem(upgrade = upgrade, canAfford = quantity > 0 && hash >= cost, cost = cost,
                         label = if (bulk == 0) (if (quantity > 0) "Max ($quantity) " else "Max ") else "",
-                        maxQuantity = if (bulk == 0) quantity else null) {
+                        maxQuantity = if (bulk == 0) quantity else null,
+                        ownedRate = lab.modelRate(upgrade).multiply(multiplier, MC).multiply(lab.career.mandate.passive, MC)) {
                         sound.buy()
                         viewModel.buyUpgrade(upgrade.id, quantity)
                     }
@@ -465,7 +483,7 @@ fun FanButton(onClick: () -> Unit) {
     Box(
         contentAlignment = Alignment.Center,
         modifier = Modifier
-            .size(200.dp)
+            .size(170.dp)
             .scale(scale)
             .semantics {
                 contentDescription = "Prompt"
@@ -490,8 +508,8 @@ fun FanButton(onClick: () -> Unit) {
             )
             drawLine(
                 color = NeonGreen,
-                start = androidx.compose.ui.geometry.Offset(45.dp.toPx(), 170.dp.toPx()),
-                end = androidx.compose.ui.geometry.Offset(30.dp.toPx(), 185.dp.toPx()),
+                start = androidx.compose.ui.geometry.Offset(45.dp.toPx(), size.height - 30.dp.toPx()),
+                end = androidx.compose.ui.geometry.Offset(30.dp.toPx(), size.height - 15.dp.toPx()),
                 strokeWidth = 3.dp.toPx()
             )
         }
@@ -501,37 +519,46 @@ fun FanButton(onClick: () -> Unit) {
 }
 
 @Composable
-fun UpgradeItem(upgrade: Upgrade, canAfford: Boolean, cost: Big = upgrade.currentCost, label: String = "", maxQuantity: Int? = null, onBuy: () -> Unit) {
+fun UpgradeItem(
+    upgrade: Upgrade,
+    canAfford: Boolean,
+    cost: Big = upgrade.currentCost,
+    label: String = "",
+    maxQuantity: Int? = null,
+    ownedRate: Big = upgrade.currentRate,
+    onBuy: () -> Unit,
+) {
     val progress = milestoneProgress(upgrade.count)
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .testTag("model.${upgrade.id}")
-            .alpha(if (canAfford) 1f else 0.45f) // non-color affordability cue
             .background(Color(0xFF101010), RoundedCornerShape(8.dp))
-            .clickable(enabled = canAfford, onClick = onBuy)
+            .clickable(enabled = canAfford, role = Role.Button, onClickLabel = "Buy ${upgrade.name}", onClick = onBuy)
             .semantics {
                 contentDescription = "${upgrade.name}, " +
                     (if (canAfford) "affordable" else "locked") +
-                    ", cost ${formatBig(cost)}, owned ${upgrade.count}, " +
+                    ", cost ${displayRate(cost)}, owned ${upgrade.count}, " +
                     (maxQuantity?.let { "Max quantity $it, " } ?: "") +
                     "${upgrade.count}/${progress.next}, next x${progress.factor}, multiplier x${formatBig(milestoneMultiplier(upgrade.count))}"
             }
             .padding(16.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        Column {
+        Column(Modifier.weight(1f)) {
             Text(upgrade.name, color = Color.White, fontWeight = FontWeight.Bold)
-            Text("+${formatBig(upgrade.baseRate)} Tokens/sec", color = Color.Gray, fontSize = 12.sp)
+            Text(if (upgrade.count == 0) "Not yet trained" else "+${displayRate(ownedRate)} Tokens/sec",
+                color = Color.LightGray, fontSize = 12.sp)
             Text("Owned: ${upgrade.count}", color = NeonGreen, fontSize = 12.sp)
             Text("${upgrade.count}/${progress.next} · next x${progress.factor} · x${formatBig(milestoneMultiplier(upgrade.count))}", color = NeonGreen, fontSize = 12.sp)
-            LinearProgressIndicator(progress = { (upgrade.count - progress.previous).toFloat() / (progress.next - progress.previous) }, modifier = Modifier.width(160.dp).testTag("milestone.${upgrade.id}"))
+            LinearProgressIndicator(progress = { (upgrade.count - progress.previous).toFloat() / (progress.next - progress.previous) },
+                modifier = Modifier.fillMaxWidth().widthIn(max = 200.dp).testTag("milestone.${upgrade.id}"))
         }
 
         Text(
-            text = label + formatBig(cost),
-            color = if (canAfford) NeonGreen else ErrorRed,
+            text = label + displayRate(cost),
+            color = if (canAfford) NeonGreen else Color.LightGray,
             fontWeight = FontWeight.Bold
         )
     }

@@ -38,7 +38,9 @@ internal fun FundingDialog(lab: SaveData, onClose: () -> Unit, onFund: (Mandate,
     var choice by rememberSaveable { mutableStateOf(lab.career.mandate) }
     var research by rememberSaveable { mutableStateOf(lab.career.research) }
     val gain = prestigeCoinsFor(lab.runEarned).coerceAtMost(Long.MAX_VALUE - lab.prestigeCoins)
-    LabDialog("Funding Round", onClose) {
+    LabDialog("Funding Round", onClose, confirm = {
+        Button(onClick = { onFund(choice, research) }, enabled = gain > 0) { Text("Start Funding Round") }
+    }) {
         Text("Bank $gain VC Billions for a total ×${exactTokens(prestigeMultiplier(lab.prestigeCoins + gain))} production from VC.")
         Text("This resets Tokens, models, Contracts, and Hype Cycle. Your Pitch Deck and Ops settings stay.")
         Text("Investor Mandate", style = MaterialTheme.typography.titleSmall)
@@ -53,9 +55,6 @@ internal fun FundingDialog(lab: SaveData, onClose: () -> Unit, onFund: (Mandate,
             ResearchChoices(research, onSelect = { research = it })
         } else if (lab.career.research != null) {
             Text("This run’s Research Branch will reset.")
-        }
-        Button(onClick = { onFund(choice, research) }, enabled = gain > 0, modifier = Modifier.fillMaxWidth()) {
-            Text("Start Funding Round")
         }
     }
 }
@@ -112,7 +111,8 @@ internal fun PitchDeckDialog(slides: Set<PitchSlide>, onClose: () -> Unit) {
 internal fun OpsDialog(settings: OpsSettings, onClose: () -> Unit, onSave: (OpsSettings) -> Unit) {
     var enabled by rememberSaveable { mutableStateOf(settings.enabled) }
     var input by rememberSaveable { mutableStateOf(settings.reserve.toString()) }
-    val reserve = input.trim().toBigDecimalOrNull()?.takeIf { it.signum() >= 0 }
+    val reserve = input.trim().toBigDecimalOrNull()
+        ?.takeIf { it.signum() >= 0 && it.scale() in -1_000..1_000 }
     LabDialog("Ops Crew", onClose) {
         Text("When enabled, Ops buys at most one model per live production tick, never spending your reserved Tokens. Models earn on their own either way.")
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
@@ -131,12 +131,14 @@ internal fun OpsDialog(settings: OpsSettings, onClose: () -> Unit, onSave: (OpsS
 
 @Composable
 internal fun SideLabScreen(title: String, onExit: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
-    Column(Modifier.fillMaxSize().background(DarkBackground).windowInsetsPadding(WindowInsets.systemBars)
-        .verticalScroll(rememberScrollState()).padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        TextButton(onClick = onExit) { Text("Back to main lab") }
-        Text(title, style = MaterialTheme.typography.headlineMedium)
-        content()
+    Column(Modifier.fillMaxSize().background(DarkBackground).windowInsetsPadding(WindowInsets.systemBars)) {
+        TextButton(onClick = onExit, modifier = Modifier.padding(horizontal = 8.dp)) { Text("Back to main lab") }
+        HorizontalDivider()
+        Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text(title, style = MaterialTheme.typography.headlineMedium)
+            content()
+        }
     }
 }
 
@@ -148,7 +150,8 @@ internal fun WinterScreen(winter: WinterLab, onExit: () -> Unit, onPrompt: () ->
         Button(onClick = onPrompt, modifier = Modifier.fillMaxWidth()) { Text("Prompt · +${displayRate(winter.perPrompt)}") }
         winter.models.forEach { model ->
             val cost = winter.price(model)
-            UpgradeItem(model, winter.balance >= cost && model.count < Int.MAX_VALUE, cost = cost) { onBuy(model.id) }
+            UpgradeItem(model, winter.balance >= cost && model.count < Int.MAX_VALUE, cost = cost,
+                ownedRate = model.currentRate.multiply(big("0.5"), MC)) { onBuy(model.id) }
         }
     }
 }
@@ -179,16 +182,27 @@ internal fun WelcomeCard(report: WelcomeBack, onDismiss: () -> Unit, onShowModel
 }
 
 @Composable
-internal fun DemoCard(step: DemoDay, onSkip: () -> Unit) {
+internal fun DemoCard(step: DemoDay, onSkip: () -> Unit, onGo: () -> Unit) {
     LabCard("Demo Day · ${step.ordinal + 1} of 3", Modifier.testTag("demoDay")) {
         Text(step.headline, style = MaterialTheme.typography.titleSmall)
         Text(step.nextAction)
+        OutlinedButton(onClick = onGo) {
+            Text(if (step == DemoDay.FUNDING) "See Funding Round" else "Go to model shop")
+        }
         TextButton(onClick = onSkip) { Text("Skip Demo Day") }
     }
 }
 
 @Composable
-internal fun LabDialog(title: String, onClose: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
+internal fun LabDialog(
+    title: String,
+    onClose: () -> Unit,
+    confirm: (@Composable () -> Unit)? = null,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    val dismiss: (@Composable () -> Unit)? = if (confirm != null) {
+        { TextButton(onClick = onClose) { Text("Cancel") } }
+    } else null
     AlertDialog(
         onDismissRequest = onClose,
         title = { Text(title) },
@@ -196,7 +210,8 @@ internal fun LabDialog(title: String, onClose: () -> Unit, content: @Composable 
             Column(Modifier.verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(12.dp), content = content)
         },
-        confirmButton = { TextButton(onClick = onClose) { Text("Close") } },
+        confirmButton = { if (confirm != null) confirm() else TextButton(onClick = onClose) { Text("Close") } },
+        dismissButton = dismiss,
     )
 }
 
