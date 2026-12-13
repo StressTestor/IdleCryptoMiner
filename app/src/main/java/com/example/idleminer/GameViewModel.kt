@@ -159,20 +159,28 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
         lastCreditedElapsed = end
     }
 
-    fun onManualMine() {
-        if (_isLoading.value) return
+    fun onManualMine(): Big {
+        if (_isLoading.value) return big(0)
         creditForeground()
         val save = _lab.value
         val next = save.credit(save.promptValue(SystemClock.elapsedRealtime() < boostEndElapsed), System.currentTimeMillis())
         _lab.value = next
         if (next.career != save.career) saveGame()
+        return next.hash.subtract(save.hash)
     }
 
-    fun buyUpgrade(upgradeId: String, quantity: Int = 1) {
+    internal data class Purchase(val count: Int, val rateGained: Big)
+
+    internal fun buyUpgrade(upgradeId: String, quantity: Int = 1): Purchase? {
+        if (_isLoading.value) return null
         creditForeground()
         val save = _lab.value
-        val model = save.pricedModels().firstOrNull { it.id == upgradeId } ?: return
-        changeLab { it.buyModels(model, quantity) }
+        val model = save.pricedModels().firstOrNull { it.id == upgradeId } ?: return null
+        val next = save.buyModels(model, quantity)
+        if (next == save) return null
+        val boost = if (SystemClock.elapsedRealtime() < boostEndElapsed) big(BOOST_MULTIPLIER) else big(1)
+        changeLab { next }
+        return Purchase(next.counts.getValue(upgradeId), next.production().subtract(save.production()).multiply(boost, MC))
     }
 
     fun buyContract(contract: ComputeContract) {

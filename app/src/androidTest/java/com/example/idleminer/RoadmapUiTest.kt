@@ -47,6 +47,80 @@ class RoadmapUiTest {
         }
     }
 
+    @Test fun freshPromptsCombineAndDemoDayJumpsToTheFirstModel() {
+        seed(tokens = "0")
+        withGame {
+            ui.onNodeWithText("Rack 01 · Standby").assertIsDisplayed()
+            ui.onNodeWithTag("rackRate").assertTextEquals("0 Tokens/sec")
+            ui.onNodeWithTag("bank02").assertDoesNotExist()
+            ui.mainClock.autoAdvance = false
+            try {
+                ui.onNodeWithTag("promptReactor").performTouchInput {
+                    repeat(10) {
+                        down(center)
+                        advanceEventTime(70)
+                        up()
+                        advanceEventTime(120)
+                    }
+                }
+                ui.mainClock.advanceTimeByFrame()
+                ui.onNodeWithTag("promptReceipt").assertTextEquals("+10 Tokens")
+                ui.mainClock.advanceTimeBy(1400)
+                ui.onNodeWithTag("promptReceipt").assertDoesNotExist()
+            } finally {
+                ui.mainClock.autoAdvance = true
+            }
+            ui.onNodeWithText("Go to model shop").performScrollTo().performClick()
+            ui.waitUntil(5_000) { ui.onNodeWithTag("model.cpu").isDisplayed() }
+            ui.onNodeWithTag("model.cpu").performClick()
+            ui.onNodeWithTag("purchaseNotice").onChildren().filterToOne(hasText("+0.1 Tokens/sec"))
+                .assertIsDisplayed()
+            ui.onNodeWithTag("nextMilestone").performScrollTo().assertIsDisplayed()
+            ui.onNodeWithText("9 more for ×2 model production").assertIsDisplayed()
+            ui.onNodeWithText("Rack 01 · Online").performScrollTo().assertIsDisplayed()
+            ui.onNodeWithTag("rackRate").assertTextEquals("0.1 Tokens/sec")
+            ui.onNodeWithText("1/10 models for Bank 02").assertIsDisplayed()
+        }
+    }
+
+    @Test fun aMixedFleetPowersBankTwoAndRestoresItAfterRelaunch() {
+        seed(tokens = "1000", counts = "cpu:9")
+        withGame {
+            ui.onNodeWithText("9/10 models for Bank 02").performScrollTo().assertIsDisplayed()
+            ui.onNodeWithTag("bank02").assertDoesNotExist()
+            ui.onNodeWithTag("model.gpu1").performScrollTo().performClick()
+            ui.onNodeWithTag("bank02").performScrollTo().assertTextEquals("Bank 02 · Online")
+            ui.onNodeWithText("ChatGTP-2 · 9/10 owned").performScrollTo().assertIsDisplayed()
+            ui.onNodeWithText("Lab bulletin: GPUs request a corner office").assertDoesNotExist()
+        }
+        withGame {
+            ui.onNodeWithTag("bank02").performScrollTo().assertIsDisplayed()
+            ui.onNodeWithText("ChatGTP-2 · 9/10 owned").assertIsDisplayed()
+        }
+    }
+
+    @Test fun actualMilestonePurchaseShowsTheHeadlineAndRateGain() {
+        seed(counts = "cpu:9")
+        withGame {
+            ui.onNodeWithTag("model.cpu").performScrollTo().performClick()
+            ui.onNodeWithText("Lab bulletin: GPUs request a corner office").assertIsDisplayed()
+            ui.onNodeWithText("ChatGTP-2 · 10 owned · ×2 production").assertIsDisplayed()
+            ui.onNodeWithText("+1.1 Tokens/sec").assertIsDisplayed()
+            ui.onNodeWithText("10/25 · ×4 at goal").performScrollTo().assertIsDisplayed()
+            ui.onNodeWithText("15 more for ×4 model production").performScrollTo().assertIsDisplayed()
+        }
+    }
+
+    @Test fun onePromptUsesSingularAndHypeShowsAnExplicitActiveState() {
+        seed(tokens = "0")
+        withGame {
+            ui.onNodeWithTag("promptReactor").performTouchInput { click() }
+            ui.onNodeWithTag("promptReceipt").assertTextEquals("+1 Token")
+            ui.onNodeWithText("HYPE CYCLE (2x FOR 5 MIN)").performScrollTo().performClick()
+            ui.onNodeWithText("HYPE CYCLE ACTIVE:", substring = true).assertIsDisplayed().assertIsNotEnabled()
+        }
+    }
+
     private fun tap(label: String) = ui.onNodeWithText(label).performScrollTo().performClick()
 
     private fun tools(label: String) {
@@ -59,7 +133,7 @@ class RoadmapUiTest {
         withGame {
             ui.onNodeWithTag("welcomeBack").assertIsDisplayed()
             ui.onNodeWithText("You earned 23040 Tokens while away.", substring = true).assertIsDisplayed()
-            ui.onNodeWithText("8 / 10 toward", substring = true).assertIsDisplayed()
+            ui.onNodeWithText("ChatGTP-2: 8 / 10 for ×2 model production.").assertIsDisplayed()
             tap("Show model")
             ui.onNodeWithTag("welcomeBack").assertDoesNotExist()
             ui.onNodeWithTag("model.cpu").assertIsDisplayed()

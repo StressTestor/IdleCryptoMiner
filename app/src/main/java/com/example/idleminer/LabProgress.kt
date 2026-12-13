@@ -39,6 +39,7 @@ internal fun SaveData.advanceDemo(): SaveData {
 internal fun SaveData.nextModelTarget(): ModelTarget? =
     GameCatalog.withCounts(counts).asSequence().filter { it.count > 0 }
         .map { ModelTarget(it, milestoneProgress(it.count)) }
+        .filter { it.milestone.next > it.model.count }
         .minWithOrNull(compareBy<ModelTarget> { it.milestone.next - it.model.count }
             .thenByDescending { it.model.currentRate })
 
