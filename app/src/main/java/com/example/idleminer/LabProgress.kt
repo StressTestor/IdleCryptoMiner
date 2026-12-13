@@ -88,6 +88,21 @@ internal fun SaveData.credit(amount: Big, now: Long): SaveData =
     else copy(hash = hash.add(amount, MC), runEarned = runEarned.add(amount, MC))
         .recordFirstMillion(now).unlockPitchSlides()
 
+internal fun SaveData.creditWindow(rate: Big, startWallMs: Long, seconds: Long, boostedSeconds: Long): SaveData {
+    val amount = accrue(rate, seconds, boostedSeconds)
+    val threshold = big(PRESTIGE_THRESHOLD)
+    val end = startWallMs + seconds * 1000L
+    if (career.runStartedAt == 0L || career.firstMillionSeconds != null || runEarned >= threshold ||
+        runEarned.add(amount, MC) < threshold) return credit(amount, end)
+    var low = 1L
+    var high = seconds
+    while (low < high) {
+        val mid = low + (high - low) / 2
+        if (runEarned.add(accrue(rate, mid, boostedSeconds), MC) >= threshold) high = mid else low = mid + 1
+    }
+    return credit(amount, (startWallMs + low * 1000L).coerceAtLeast(career.runStartedAt))
+}
+
 enum class Mandate(val title: String, val detail: String, val passive: Big = big(1), val contractCost: Big = big(1)) {
     STANDARD("Independent", "No production or cost changes."),
     PASSIVE("Capacity First", "+25% passive production. Prompt value is unchanged.", passive = big("1.25")),

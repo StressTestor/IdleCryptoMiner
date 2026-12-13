@@ -3,6 +3,7 @@ package com.example.idleminer
 import android.app.Application
 import android.content.Context
 import android.os.SystemClock
+import android.util.Log
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.emptyPreferences
@@ -13,12 +14,15 @@ import androidx.datastore.preferences.preferencesDataStore
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
-import java.math.BigDecimal
+import java.io.IOException
 
 val Context.dataStore by preferencesDataStore(name = "game_settings")
 
@@ -37,6 +41,7 @@ private val coinsKey = longPreferencesKey("prestige_coins")
 private val mutedKey = booleanPreferencesKey("muted")
 private val contractsKey = stringPreferencesKey("compute_contracts")
 private val demoKey = stringPreferencesKey("demo_day")
+private val saveScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
 class GameViewModel(application: Application) : AndroidViewModel(application) {
     private val _lab = MutableStateFlow(SaveData())
@@ -72,7 +77,9 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
 
     init {
         viewModelScope.launch {
-            val prefs = dataStore.data.catch { emit(emptyPreferences()) }.first()
+            val prefs = dataStore.data.catch {
+                if (it is IOException) emit(emptyPreferences()) else throw it
+            }.first()
             val loaded = loadSave(
                 prefs[versionKey], prefs[hashKey], prefs[countsKey], prefs[lastSaveKey],
                 prefs[boostKey], prefs[earnedKey], prefs[coinsKey], prefs[contractsKey], prefs[demoKey],
@@ -128,7 +135,8 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
         if (awaySec > 0L) {
             val boosted = boostedSecondsIn(awaySinceWall, wall, save.boostEndWallMs)
             val earned = offlineEarnings(save.production(), awaySec, boosted)
-            _lab.value = save.credit(earned, wall)
+            val cappedSeconds = awaySec.coerceAtMost(OFFLINE_CAP_SECONDS)
+            _lab.value = save.creditWindow(save.production(), awaySinceWall, cappedSeconds, boosted)
             if (awaySec >= WELCOME_MIN_SECONDS && earned.signum() > 0) {
                 _welcome.value = WelcomeBack(earned, save.nextModelTarget())
             }
@@ -144,7 +152,7 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
         val end = lastCreditedElapsed + seconds * 1000L
         val boosted = boostedSecondsIn(lastCreditedElapsed, end, boostEndElapsed)
         val save = _lab.value
-        val credited = save.credit(accrue(save.production(), seconds, boosted), System.currentTimeMillis())
+        val credited = save.creditWindow(save.production(), System.currentTimeMillis() - seconds * 1000L, seconds, boosted)
         val next = if (reinvest) credited.autoReinvest() else credited
         _lab.value = next
         if (next.counts != credited.counts) saveGame()
@@ -362,8 +370,8 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
         val winter = _winter.value
         val benchmarkBest = _benchmarkBest.value
         val muted = _muted.value
-        viewModelScope.launch {
-            runCatching {
+        saveScope.launch {
+            try {
                 dataStore.edit { prefs ->
                     if (clear) prefs.clear()
                     prefs[versionKey] = SAVE_VERSION
@@ -380,6 +388,8 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
                     prefs.writeWinter(winter)
                     prefs.writeBenchmarkBest(benchmarkBest)
                 }
+            } catch (failure: IOException) {
+                Log.w("GameSave", "Could not save lab progress", failure)
             }
         }
     }

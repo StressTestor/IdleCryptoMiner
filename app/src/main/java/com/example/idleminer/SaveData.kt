@@ -49,7 +49,9 @@ fun serializeUpgradeCounts(counts: Map<String, Int>): String =
 /** Parse a BigDecimal string defensively, falling back to [default] on garbage. */
 fun parseBig(raw: String?, default: Big = BigDecimal.ZERO): Big {
     if (raw.isNullOrBlank()) return default
-    return runCatching { BigDecimal(raw) }.getOrNull()?.takeIf { it.signum() >= 0 } ?: default
+    return raw.toBigDecimalOrNull()?.takeIf {
+        it.signum() >= 0 && it.scale() in -1_000_000..1_000_000
+    } ?: default
 }
 
 /**
