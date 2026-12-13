@@ -24,7 +24,6 @@ struct WelcomeCard: View {
             .buttonStyle(.bordered)
             .tint(.forkCyan)
         }
-        .accessibilityIdentifier("welcomeBack")
     }
 
     @ViewBuilder private var actions: some View {
@@ -67,7 +66,6 @@ struct DemoDayCard: View {
             .buttonStyle(.bordered)
             .tint(.terminalGreen)
         }
-        .accessibilityIdentifier("demoDay.\(step)")
     }
 
     @ViewBuilder private var actions: some View {
@@ -115,7 +113,7 @@ struct FundingView: View {
                     FundingRecapSections(recap: recap)
                 } else {
                     Section("The terms") {
-                        Text(prestigePreview(store.runEarned))
+                        Text(prestigePreview(store.runEarned, previouslyFunded: store.canResearch))
                         Text("Funding resets Tokens, models, Compute Contracts and Hype. Each VC Billion adds 10% to production and prompts until an IPO.")
                         Text(store.roadmap.charters > 0
                              ? "Your charter keeps your Research selection."
@@ -219,6 +217,9 @@ struct FundingRecapSections: View {
             LabeledContent("Total VC Billions", value: "\(recap.total)")
                 .accessibilityIdentifier("recapVC")
             LabeledContent("Permanent production boost", value: "+\(readableTokens(Decimal(recap.total) * 10))%")
+            if let mandate = recap.mandate {
+                LabeledContent("New Mandate", value: mandate.title)
+            }
         }
         Section("Time to first million") {
             LabeledContent("This run", value: runDuration(recap.firstMillion))

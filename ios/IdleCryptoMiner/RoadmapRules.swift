@@ -139,7 +139,7 @@ struct FundingRecap: Codable, Equatable {
     var firstMillion: TimeInterval?
     var previous: TimeInterval?
     var best: TimeInterval?
-
+    var mandate: Mandate?
 }
 
 struct RoadmapProgress: Codable {

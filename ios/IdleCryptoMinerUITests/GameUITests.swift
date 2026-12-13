@@ -30,7 +30,7 @@ final class GameUITests: XCTestCase {
 
     func testBulkBuyAndPreview() {
         launch(seed: true)
-        XCTAssertEqual(app.staticTexts["fundingPreview"].label, "Pivot now: +1 VC Billions (+10%)\nNext VC Billion in 3.00M run Tokens")
+        XCTAssertEqual(app.staticTexts["fundingPreview"].label, "Pivot now: +1 VC Billion (+10%)\nNext VC Billion in 3.00M run Tokens")
         let selector = app.segmentedControls["bulkSelector"]
         reveal(selector)
         selector.buttons["x10"].tap()
@@ -68,7 +68,8 @@ final class GameUITests: XCTestCase {
         app.launch()
         let message = app.staticTexts["offlineAmount"]
         XCTAssertTrue(message.waitForExistence(timeout: 5))
-        let earned = Int(message.label.dropFirst().split(separator: " ")[0]) ?? 0
+        let tokenText = message.label.dropFirst().split(separator: " ").first.map(String.init) ?? ""
+        let earned = Decimal(string: tokenText, locale: .current) ?? 0
         XCTAssertGreaterThanOrEqual(earned, 180)
         XCTAssertLessThan(earned, 200)
         app.buttons["welcomeModel"].tap()
@@ -99,7 +100,8 @@ final class GameUITests: XCTestCase {
         XCTAssertTrue(app.navigationBars["Funding Recap"].waitForExistence(timeout: 5))
         app.buttons["closeFunding"].tap()
         XCTAssertEqual(app.staticTexts["tokenBalance"].label, "0 TOKENS")
-        XCTAssertEqual(app.staticTexts["vcBillions"].label, "1 VC Billions")
+        XCTAssertEqual(app.staticTexts["vcBillions"].label, "1 VC Billion")
+        XCTAssertEqual(app.staticTexts["fundingPreview"].label, "1.00M run Tokens to your next VC Billion")
         XCTAssertEqual(app.staticTexts["productionRate"].label, "+0 Tokens/sec")
         XCTAssertFalse(app.buttons["fundingRound"].isEnabled)
     }
@@ -146,6 +148,8 @@ final class GameUITests: XCTestCase {
         XCTAssertTrue(app.buttons["sandboxPrompt"].waitForExistence(timeout: 5))
         app.buttons["sandboxPrompt"].tap()
         app.buttons["discardSandbox"].tap()
+        XCTAssertTrue(app.buttons["startSandbox"].waitForExistence(timeout: 5))
+        app.navigationBars.buttons["Lab Desk"].tap()
         app.buttons["closeLabDesk"].tap()
         for _ in 0..<3 where !app.staticTexts["tokenBalance"].isHittable { app.swipeDown() }
         XCTAssertEqual(app.staticTexts["tokenBalance"].label, "0 TOKENS")

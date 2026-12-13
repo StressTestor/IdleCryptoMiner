@@ -1,4 +1,5 @@
 import Foundation
+import Combine
 import SwiftUI
 
 #if canImport(UIKit)
@@ -274,7 +275,8 @@ final class GameStore: ObservableObject {
             roadmap.bestMillion = min(time, roadmap.bestMillion ?? time)
         }
         roadmap.latestRecap = FundingRecap(gained: gained, total: prestigeCores,
-            firstMillion: roadmap.firstMillion, previous: roadmap.previousMillion, best: roadmap.bestMillion)
+            firstMillion: roadmap.firstMillion, previous: roadmap.previousMillion, best: roadmap.bestMillion,
+            mandate: roadmap.mandate)
         roadmap.previousMillion = roadmap.firstMillion
         updateSlides()
         resetRun(at: now, retainResearch: roadmap.charters > 0)
@@ -739,7 +741,7 @@ struct GameView: View {
             Text("+\(readableTokens(store.productionRate(at: now))) Tokens/sec")
                 .accessibilityIdentifier("productionRate")
                 .font(.callout.monospaced())
-            Text("\(store.prestigeCores) VC Billions")
+            Text(vcBillionsLabel(store.prestigeCores))
                 .accessibilityIdentifier("vcBillions")
                 .font(.caption.monospaced())
                 .foregroundStyle(Color.forkCyan)
@@ -779,7 +781,7 @@ struct GameView: View {
             .buttonStyle(FilledTerminalButtonStyle(color: .forkCyan, disabled: store.pendingCores == 0))
             .disabled(store.pendingCores == 0)
             .accessibilityIdentifier("fundingRound")
-            Text(prestigePreview(store.runEarned))
+            Text(prestigePreview(store.runEarned, previouslyFunded: store.canResearch))
                 .font(.caption.monospaced())
                 .accessibilityIdentifier("fundingPreview")
         }
@@ -1043,12 +1045,17 @@ func nextPrestigeThreshold(_ earned: Decimal) -> Decimal {
     return next * next * GameRules.prestigeThreshold
 }
 
-func prestigePreview(_ earned: Decimal) -> String {
+func vcBillionsLabel(_ count: Int) -> String {
+    "\(count) VC Billion\(count == 1 ? "" : "s")"
+}
+
+func prestigePreview(_ earned: Decimal, previouslyFunded: Bool = false) -> String {
     let coins = prestigeCoresFor(earned)
     if coins == 0 {
-        return "\(formatHash(max(0, GameRules.prestigeThreshold - earned))) run Tokens to your first VC Billion"
+        let milestone = previouslyFunded ? "next" : "first"
+        return "\(formatHash(max(0, GameRules.prestigeThreshold - earned))) run Tokens to your \(milestone) VC Billion"
     }
-    return "Pivot now: +\(coins) VC Billions (+\(NSDecimalNumber(decimal: Decimal(coins) * 10).stringValue)%)\n" +
+    return "Pivot now: +\(vcBillionsLabel(coins)) (+\(NSDecimalNumber(decimal: Decimal(coins) * 10).stringValue)%)\n" +
         "Next VC Billion in \(formatHash(max(0, nextPrestigeThreshold(earned) - earned))) run Tokens"
 }
 
