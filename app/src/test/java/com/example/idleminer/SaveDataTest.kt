@@ -48,7 +48,7 @@ class SaveDataTest {
             runEarnedRaw = "9999",
             prestigeCoins = 5L,
         )
-        assertEquals(1, save.version)
+        assertEquals(SAVE_VERSION, save.version)
         assertTrue(BigDecimal("1234.5").compareTo(save.hash) == 0)
         assertEquals(mapOf("gpu1" to 2), save.counts)
         assertEquals(1_000L, save.lastSaveWallMs)

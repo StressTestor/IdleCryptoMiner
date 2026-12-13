@@ -2,15 +2,19 @@ package com.example.idleminer
 
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -50,9 +54,14 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    override fun onPause() {
-        super.onPause()
-        viewModel.saveGame()
+    override fun onStart() {
+        super.onStart()
+        viewModel.onStart()
+    }
+
+    override fun onStop() {
+        viewModel.onStop()
+        super.onStop()
     }
 }
 
@@ -81,13 +90,18 @@ fun IdleMinerTheme(content: @Composable () -> Unit) {
 }
 
 @Composable
+@OptIn(ExperimentalFoundationApi::class)
 fun GameScreen(viewModel: GameViewModel) {
-    val hash by viewModel.hash.collectAsStateWithLifecycle()
-    val upgrades by viewModel.upgrades.collectAsStateWithLifecycle()
-    val boostEndTime by viewModel.boostEndTime.collectAsStateWithLifecycle()
-    val offlineEarnings by viewModel.offlineEarnings.collectAsStateWithLifecycle()
-    val prestigeCoins by viewModel.prestigeCoins.collectAsStateWithLifecycle()
-    val runEarned by viewModel.runEarned.collectAsStateWithLifecycle()
+    val lab by viewModel.lab.collectAsStateWithLifecycle()
+    val welcome by viewModel.welcome.collectAsStateWithLifecycle()
+    val recap by viewModel.recap.collectAsStateWithLifecycle()
+    val winter by viewModel.winter.collectAsStateWithLifecycle()
+    val mode by viewModel.mode.collectAsStateWithLifecycle()
+    val hash = lab.hash
+    val upgrades = remember(lab.counts) { GameCatalog.withCounts(lab.counts) }
+    val boostEndTime = lab.boostEndWallMs
+    val prestigeCoins = lab.prestigeCoins
+    val runEarned = lab.runEarned
     val muted by viewModel.muted.collectAsStateWithLifecycle()
     val isLoading by viewModel.isLoading.collectAsStateWithLifecycle()
 
@@ -96,6 +110,16 @@ fun GameScreen(viewModel: GameViewModel) {
     var showPrestigeDialog by remember { mutableStateOf(false) }
     var showSettings by remember { mutableStateOf(false) }
     var showResetConfirm by remember { mutableStateOf(false) }
+    var showContracts by remember { mutableStateOf(false) }
+    var showLabMenu by remember { mutableStateOf(false) }
+    var showDeck by remember { mutableStateOf(false) }
+    var showOps by remember { mutableStateOf(false) }
+    val modelAnchors = remember { GameCatalog.defaultUpgrades.associate { it.id to BringIntoViewRequester() } }
+    var modelToShow by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(modelToShow) {
+        modelToShow?.let { modelAnchors.getValue(it).bringIntoView() }
+        modelToShow = null
+    }
 
     val context = LocalContext.current
     val sound = remember { SoundManager(context) }
@@ -119,6 +143,12 @@ fun GameScreen(viewModel: GameViewModel) {
         ) {
             CircularProgressIndicator(color = NeonGreen)
         }
+        return
+    }
+
+    if (mode == LabMode.WINTER) {
+        BackHandler { viewModel.closeSideLab() }
+        winter?.let { WinterScreen(it, viewModel::closeSideLab, viewModel::promptWinter, viewModel::buyWinter) }
         return
     }
 
@@ -171,7 +201,7 @@ fun GameScreen(viewModel: GameViewModel) {
         AlertDialog(
             onDismissRequest = { showResetConfirm = false },
             title = { Text("RESET PROGRESS") },
-            text = { Text("This wipes all tokens, models, and VC Billions. This cannot be undone.") },
+            text = { Text("This wipes the main lab, Pitch Deck and side-lab progress. This cannot be undone.") },
             confirmButton = {
                 Button(
                     onClick = { viewModel.resetProgress(); showResetConfirm = false },
@@ -191,53 +221,37 @@ fun GameScreen(viewModel: GameViewModel) {
     }
 
     if (showPrestigeDialog) {
-        AlertDialog(
-            onDismissRequest = { showPrestigeDialog = false },
-            title = { Text("FUNDING ROUND") },
-            text = {
-                Text(
-                    "Reset tokens and models to bank $pendingCores VC Billions.\n\n" +
-                        "VC Billions are permanent and each adds +10% to all production. " +
-                        "Your multiplier becomes x" +
-                        prestigeMultiplier(prestigeCoins + pendingCores)
-                            .setScale(2, java.math.RoundingMode.HALF_UP).toPlainString() + "."
-                )
-            },
-            confirmButton = {
-                Button(
-                    onClick = { viewModel.prestige(); sound.fork(); showPrestigeDialog = false },
-                    colors = ButtonDefaults.buttonColors(containerColor = NeonGreen, contentColor = Color.Black)
-                ) { Text("PIVOT TO AGI") }
-            },
-            dismissButton = {
-                Button(
-                    onClick = { showPrestigeDialog = false },
-                    colors = ButtonDefaults.buttonColors(containerColor = Color.DarkGray, contentColor = NeonGreen)
-                ) { Text("CANCEL") }
-            },
-            containerColor = Color(0xFF101010),
-            titleContentColor = NeonGreen,
-            textContentColor = Color.White
-        )
+        FundingDialog(lab, onClose = { showPrestigeDialog = false }, onFund = {
+            viewModel.prestige(it)
+            sound.fork()
+            showPrestigeDialog = false
+        })
     }
-
-    if (offlineEarnings.signum() > 0) {
-        AlertDialog(
-            onDismissRequest = { viewModel.clearOfflineEarnings() },
-            title = { Text("OFFLINE EARNINGS") },
-            text = { Text("You generated ${formatBig(offlineEarnings)} Tokens while offline.") },
-            confirmButton = {
-                Button(
-                    onClick = { viewModel.clearOfflineEarnings() },
-                    colors = ButtonDefaults.buttonColors(containerColor = NeonGreen, contentColor = Color.Black)
-                ) {
-                    Text("COLLECT")
-                }
-            },
-            containerColor = Color(0xFF101010),
-            titleContentColor = NeonGreen,
-            textContentColor = Color.White
-        )
+    if (showContracts) {
+        ContractsDialog(lab, now, onClose = { showContracts = false }, onBuy = viewModel::buyContract)
+    }
+    recap?.let { FundingRecapDialog(it, viewModel::dismissRecap) }
+    if (showDeck) PitchDeckDialog(lab.career.slides) { showDeck = false }
+    if (showOps) OpsDialog(lab.career.ops, onClose = { showOps = false }, onSave = {
+        viewModel.setOps(it)
+        showOps = false
+    })
+    if (showLabMenu) {
+        LabDialog("Lab tools", onClose = { showLabMenu = false }) {
+            LabMenuButton("Pitch Deck", "Collect cosmetic slides as you play.") {
+                showLabMenu = false
+                showDeck = true
+            }
+            LabMenuButton("Ops Crew", "Optional automatic reinvestment above your reserve.") {
+                showLabMenu = false
+                showOps = true
+            }
+            LabMenuButton("AI Winter Lab", if (winter == null) "Start a separate lab with limited compute."
+                else "Resume your separate lab. It pauses when you leave.") {
+                showLabMenu = false
+                viewModel.openWinter()
+            }
+        }
     }
 
     Column(
@@ -257,9 +271,9 @@ fun GameScreen(viewModel: GameViewModel) {
             color = NeonGreen
         )
 
-        val rate = passiveRate(upgrades)
+        val rate = lab.production().multiply(if (now < boostEndTime) big(BOOST_MULTIPLIER) else big(1), MC)
         Text(
-            text = "+${formatBig(rate)} Tokens/sec",
+            text = "+${displayRate(rate)} Tokens/sec",
             fontSize = 16.sp,
             color = Color.Gray
         )
@@ -272,7 +286,18 @@ fun GameScreen(viewModel: GameViewModel) {
             )
         }
 
-        Spacer(modifier = Modifier.height(32.dp))
+        welcome?.let { report ->
+            WelcomeCard(report, onDismiss = viewModel::dismissWelcome, onShowModel = { id ->
+                modelToShow = id
+                viewModel.dismissWelcome()
+            })
+        }
+
+        if (lab.demo < DemoDay.COMPLETE) {
+            DemoCard(lab.demo, onSkip = viewModel::skipDemo)
+        }
+
+        Spacer(modifier = Modifier.height(24.dp))
 
         // Clicker (Fan)
         FanButton(onClick = {
@@ -280,6 +305,7 @@ fun GameScreen(viewModel: GameViewModel) {
             sound.tap()
             viewModel.onManualMine()
         })
+        Text("+${displayRate(lab.promptValue(now < boostEndTime))} per Prompt", color = Color.LightGray)
 
         Spacer(modifier = Modifier.height(32.dp))
 
@@ -317,7 +343,7 @@ fun GameScreen(viewModel: GameViewModel) {
         // Prestige (Funding Round)
         val canFork = pendingCores >= 1
         Button(
-            onClick = { if (canFork) showPrestigeDialog = true },
+            onClick = { if (canFork) { viewModel.reviewFunding(); showPrestigeDialog = true } },
             enabled = canFork,
             colors = ButtonDefaults.buttonColors(
                 containerColor = ForkCyan,
@@ -334,6 +360,12 @@ fun GameScreen(viewModel: GameViewModel) {
         Spacer(modifier = Modifier.height(16.dp))
 
         Text(prestigePreview(runEarned), color = ForkCyan, modifier = Modifier.testTag("fundingPreview"))
+        OutlinedButton(onClick = { showContracts = true }, modifier = Modifier.fillMaxWidth()) {
+            Text("Compute Contracts")
+        }
+        OutlinedButton(onClick = { showLabMenu = true }, modifier = Modifier.fillMaxWidth()) {
+            Text("Lab tools")
+        }
         var bulk by remember { mutableStateOf(1) }
         Row {
             listOf(1, 10, 100, 0).forEach { amount ->
@@ -353,11 +385,13 @@ fun GameScreen(viewModel: GameViewModel) {
             upgrades.forEach { upgrade ->
                 val quantity = if (bulk == 0) upgrade.maxAffordable(hash) else bulk
                 val cost = upgrade.bulkCost(quantity.coerceAtLeast(1))
-                UpgradeItem(upgrade = upgrade, canAfford = quantity > 0 && hash >= cost, cost = cost,
-                    label = if (bulk == 0) (if (quantity > 0) "Max ($quantity) " else "Max ") else "",
-                    maxQuantity = if (bulk == 0) quantity else null) {
-                    sound.buy()
-                    viewModel.buyUpgrade(upgrade.id, quantity)
+                Box(Modifier.bringIntoViewRequester(modelAnchors.getValue(upgrade.id))) {
+                    UpgradeItem(upgrade = upgrade, canAfford = quantity > 0 && hash >= cost, cost = cost,
+                        label = if (bulk == 0) (if (quantity > 0) "Max ($quantity) " else "Max ") else "",
+                        maxQuantity = if (bulk == 0) quantity else null) {
+                        sound.buy()
+                        viewModel.buyUpgrade(upgrade.id, quantity)
+                    }
                 }
             }
         }
