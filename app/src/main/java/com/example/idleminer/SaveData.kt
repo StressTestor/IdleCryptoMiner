@@ -3,7 +3,7 @@ package com.example.idleminer
 import java.math.BigDecimal
 
 /** Bump when the persisted shape changes; [migrate] handles older saves. */
-const val SAVE_VERSION: Int = 1
+const val SAVE_VERSION: Int = 2
 
 /**
  * The full persisted game state, in pure form. The ViewModel reads/writes
@@ -21,6 +21,9 @@ data class SaveData(
     val runEarned: Big = BigDecimal.ZERO,
     /** Owned prestige cores (permanent across prestiges). */
     val prestigeCoins: Long = 0L,
+    val contracts: Set<ComputeContract> = emptySet(),
+    val demo: DemoDay = DemoDay.BUY_MODEL,
+    val career: Career = Career(),
 )
 
 /**
@@ -46,7 +49,9 @@ fun serializeUpgradeCounts(counts: Map<String, Int>): String =
 /** Parse a BigDecimal string defensively, falling back to [default] on garbage. */
 fun parseBig(raw: String?, default: Big = BigDecimal.ZERO): Big {
     if (raw.isNullOrBlank()) return default
-    return runCatching { BigDecimal(raw) }.getOrNull()?.takeIf { it.signum() >= 0 } ?: default
+    return raw.toBigDecimalOrNull()?.takeIf {
+        it.signum() >= 0 && it.scale() in -1_000_000..1_000_000
+    } ?: default
 }
 
 /**
@@ -61,6 +66,8 @@ fun loadSave(
     boostEndWallMs: Long?,
     runEarnedRaw: String?,
     prestigeCoins: Long?,
+    contractsRaw: String? = null,
+    demoRaw: String? = null,
 ): SaveData {
     val raw = SaveData(
         version = version ?: SAVE_VERSION,
@@ -70,16 +77,23 @@ fun loadSave(
         boostEndWallMs = (boostEndWallMs ?: 0L).coerceAtLeast(0L),
         runEarned = parseBig(runEarnedRaw),
         prestigeCoins = (prestigeCoins ?: 0L).coerceAtLeast(0L),
+        contracts = decodeChoices<ComputeContract>(contractsRaw),
+        demo = decodeChoice(demoRaw, DemoDay.BUY_MODEL),
     )
-    return migrate(raw)
+    return migrate(raw).advanceDemo()
 }
 
-/**
- * Migrate an older save forward. With version 1 and no live users this is a
- * pass-through, but the hook exists so the first real schema change has a home
- * instead of crashing existing players.
- */
 fun migrate(save: SaveData): SaveData = when (save.version) {
     SAVE_VERSION -> save
     else -> save.copy(version = SAVE_VERSION)
 }
+
+internal inline fun <reified T : Enum<T>> decodeChoice(raw: String?, default: T): T =
+    enumValues<T>().firstOrNull { it.name == raw } ?: default
+
+internal inline fun <reified T : Enum<T>> decodeChoices(raw: String?): Set<T> {
+    val names = raw.orEmpty().split(',').toSet()
+    return enumValues<T>().filterTo(mutableSetOf()) { it.name in names }
+}
+
+internal fun Set<Enum<*>>.encodeChoices(): String = joinToString(",") { it.name }

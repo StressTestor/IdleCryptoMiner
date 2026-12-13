@@ -23,6 +23,11 @@ No backend. No real AI was harmed. Not affiliated with any actual AI company. No
 ./gradlew assembleDebug
 ```
 
+For internal testing, run `./gradlew assembleInternal` and install
+`app/build/outputs/apk/internal/app-internal.apk`. It installs as **AI Bubble
+Internal**, alongside the regular app with a separate save. To run the Compose
+roadmap tests on an emulator or device, use `./gradlew connectedDebugAndroidTest`.
+
 See `ARCHITECTURE.md`, `docs/RELEASE.md`, and `docs/LAUNCH_CHECKLIST.md`.
 
 ## iPhone
