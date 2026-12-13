@@ -163,7 +163,8 @@ final class GameUITests: XCTestCase {
         benchmark.tap()
         let decisions = app.descendants(matching: .any)["benchmarkRemaining"].firstMatch
         XCTAssertTrue(decisions.waitForExistence(timeout: 5))
-        XCTAssertTrue(app.staticTexts["29"].exists)
+        let value = "\(decisions.label) \(decisions.value as? String ?? "")"
+        XCTAssertNotNil(value.range(of: #"\b29\b"#, options: .regularExpression), app.debugDescription)
     }
 
     func testWinterCanPauseAndResumeWithItsOwnModels() {
