@@ -30,7 +30,7 @@ final class GameUITests: XCTestCase {
 
     func testBulkBuyAndPreview() {
         launch(seed: true)
-        XCTAssertEqual(app.staticTexts["fundingPreview"].label, "Pivot now: +1 VC Billions (+10%)\nNext VC Billion in 3.00M run Tokens")
+        XCTAssertEqual(app.staticTexts["fundingPreview"].label, "Pivot now: +1 VC Billion (+10%)\nNext VC Billion in 3.00M run Tokens")
         let selector = app.segmentedControls["bulkSelector"]
         reveal(selector)
         selector.buttons["x10"].tap()
@@ -62,17 +62,19 @@ final class GameUITests: XCTestCase {
         row.tap()
         XCTAssertTrue(row.label.contains("owned 1"))
         app.swipeDown()
-        XCTAssertEqual(app.staticTexts["productionRate"].label, "+1 Tokens/sec")
+        XCTAssertEqual(app.staticTexts["productionRate"].label, "+1.5 Tokens/sec")
         app.terminate()
         app.launchArguments = ["--uitesting", "--offline-save"]
         app.launch()
-        XCTAssertTrue(app.alerts["OFFLINE EARNINGS"].waitForExistence(timeout: 5))
-        let message = app.alerts.staticTexts.containing(NSPredicate(format: "label CONTAINS 'Tokens while offline'")).firstMatch
-        XCTAssertTrue(message.exists)
-        let earned = Int(message.label.split(separator: " ")[2]) ?? 0
+        let message = app.staticTexts["offlineAmount"]
+        XCTAssertTrue(message.waitForExistence(timeout: 5))
+        let tokenText = message.label.dropFirst().split(separator: " ").first.map(String.init) ?? ""
+        let earned = Decimal(string: tokenText, locale: .current) ?? 0
         XCTAssertGreaterThanOrEqual(earned, 180)
         XCTAssertLessThan(earned, 200)
-        app.buttons["COLLECT"].tap()
+        app.buttons["welcomeModel"].tap()
+        XCTAssertFalse(message.exists)
+        XCTAssertTrue(row.isHittable)
     }
 
     func testHypeCycleCountdown() {
@@ -89,11 +91,112 @@ final class GameUITests: XCTestCase {
     func testFundingRound() {
         launch(seed: true)
         app.buttons["fundingRound"].tap()
-        app.alerts.buttons["PIVOT TO AGI"].tap()
+        let mandate = app.buttons["mandate.passive"]
+        reveal(mandate)
+        mandate.tap()
+        let confirm = app.buttons["confirmFunding"]
+        reveal(confirm)
+        confirm.tap()
+        XCTAssertTrue(app.navigationBars["Funding Recap"].waitForExistence(timeout: 5))
+        app.buttons["closeFunding"].tap()
         XCTAssertEqual(app.staticTexts["tokenBalance"].label, "0 TOKENS")
-        XCTAssertEqual(app.staticTexts["vcBillions"].label, "1 VC Billions")
+        XCTAssertEqual(app.staticTexts["vcBillions"].label, "1 VC Billion")
+        XCTAssertEqual(app.staticTexts["fundingPreview"].label, "1.00M run Tokens to your next VC Billion")
         XCTAssertEqual(app.staticTexts["productionRate"].label, "+0 Tokens/sec")
         XCTAssertFalse(app.buttons["fundingRound"].isEnabled)
+    }
+
+    private func openDesk(_ destination: String) {
+        let desk = app.buttons["labDesk"]
+        reveal(desk)
+        desk.tap()
+        let link = app.buttons[destination]
+        reveal(link)
+        link.tap()
+    }
+
+    func testDemoDayMilestoneAndKeepBuilding() {
+        launch(seed: true)
+        let selector = app.segmentedControls["bulkSelector"]
+        reveal(selector)
+        selector.buttons["x10"].tap()
+        app.buttons["model.cpu"].tap()
+        let review = app.buttons["Review Funding"]
+        for _ in 0..<4 where !review.isHittable { app.swipeDown() }
+        review.tap()
+        let keepBuilding = app.buttons["keepBuilding"]
+        reveal(keepBuilding)
+        keepBuilding.tap()
+        XCTAssertFalse(review.exists)
+        XCTAssertTrue(app.buttons["fundingRound"].isEnabled)
+    }
+
+    func testContractsShowGainAndCanOnlyBeBoughtOnce() {
+        launch(seed: true)
+        openDesk("openContracts")
+        XCTAssertTrue(app.staticTexts["+1 Tokens per prompt, before Hype"].exists)
+        let batch = app.buttons["contract.batch"]
+        batch.tap()
+        XCTAssertTrue(app.staticTexts["Purchased this run"].exists)
+        XCTAssertFalse(batch.exists)
+    }
+
+    func testSandboxDiscardAndBenchmarkResume() {
+        launch()
+        openDesk("openSandbox")
+        app.buttons["startSandbox"].tap()
+        XCTAssertTrue(app.buttons["sandboxPrompt"].waitForExistence(timeout: 5))
+        app.buttons["sandboxPrompt"].tap()
+        app.buttons["discardSandbox"].tap()
+        XCTAssertTrue(app.buttons["startSandbox"].waitForExistence(timeout: 5))
+        app.navigationBars.buttons["Lab Desk"].tap()
+        app.buttons["closeLabDesk"].tap()
+        for _ in 0..<3 where !app.staticTexts["tokenBalance"].isHittable { app.swipeDown() }
+        XCTAssertEqual(app.staticTexts["tokenBalance"].label, "0 TOKENS")
+        openDesk("openBenchmark")
+        app.buttons["startSideLab"].tap()
+        app.buttons["sidePrompt"].tap()
+        let back = app.navigationBars.buttons["Lab Desk"]
+        back.tap()
+        let benchmark = app.buttons["openBenchmark"]
+        reveal(benchmark)
+        benchmark.tap()
+        let decisions = app.descendants(matching: .any)["benchmarkRemaining"].firstMatch
+        XCTAssertTrue(decisions.waitForExistence(timeout: 5))
+        let value = "\(decisions.label) \(decisions.value as? String ?? "")"
+        XCTAssertNotNil(value.range(of: #"\b29\b"#, options: .regularExpression), app.debugDescription)
+    }
+
+    func testWinterCanPauseAndResumeWithItsOwnModels() {
+        launch()
+        openDesk("openWinter")
+        app.buttons["startSideLab"].tap()
+        let firstModel = app.buttons["sideModel.cpu"]
+        reveal(firstModel)
+        firstModel.tap()
+        let pause = app.buttons["pauseWinter"]
+        reveal(pause)
+        pause.tap()
+        let winter = app.buttons["openWinter"]
+        reveal(winter)
+        winter.tap()
+        reveal(firstModel)
+        XCTAssertTrue(firstModel.label.contains("Owned: 1"))
+    }
+
+    func testIPOShowsVCLossAndCharter() {
+        app.launchArguments = ["--uitesting", "--fresh-save", "--ipo-save"]
+        app.launch()
+        openDesk("openIPO")
+        let start = app.buttons["openIPOConfirmation"]
+        reveal(start)
+        start.tap()
+        app.buttons["Confirm IPO"].tap()
+        XCTAssertTrue(app.alerts["Charter granted"].waitForExistence(timeout: 5))
+        app.alerts.buttons["Done"].tap()
+        XCTAssertTrue(app.staticTexts["Already listed"].exists)
+        XCTAssertTrue(app.staticTexts["Charter active"].exists)
+        XCTAssertFalse(app.staticTexts["What resets"].exists)
     }
 
     func testResetProgress() {
