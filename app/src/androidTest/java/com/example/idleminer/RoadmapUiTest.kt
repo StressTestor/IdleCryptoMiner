@@ -111,7 +111,7 @@ class RoadmapUiTest {
         withGame {
             ui.onNodeWithTag("welcomeBack").assertIsDisplayed()
             ui.onNodeWithText("You earned 23040 Tokens while away.", substring = true).assertIsDisplayed()
-            ui.onNodeWithText("8 / 10 toward", substring = true).assertIsDisplayed()
+            ui.onNodeWithText("ChatGTP-2: 8 / 10 for ×2 model production.").assertIsDisplayed()
             tap("Show model")
             ui.onNodeWithTag("welcomeBack").assertDoesNotExist()
             ui.onNodeWithTag("model.cpu").assertIsDisplayed()
