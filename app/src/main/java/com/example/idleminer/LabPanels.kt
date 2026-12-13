@@ -1,7 +1,6 @@
 package com.example.idleminer
 
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.background
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.selection.selectable
@@ -131,13 +130,15 @@ internal fun OpsDialog(settings: OpsSettings, onClose: () -> Unit, onSave: (OpsS
 
 @Composable
 internal fun SideLabScreen(title: String, onExit: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
-    Column(Modifier.fillMaxSize().background(DarkBackground).windowInsetsPadding(WindowInsets.systemBars)) {
-        TextButton(onClick = onExit, modifier = Modifier.padding(horizontal = 8.dp)) { Text("Back to main lab") }
-        HorizontalDivider()
-        Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text(title, style = MaterialTheme.typography.headlineMedium)
-            content()
+    Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+        Column(Modifier.windowInsetsPadding(WindowInsets.systemBars)) {
+            TextButton(onClick = onExit, modifier = Modifier.padding(horizontal = 8.dp)) { Text("Back to main lab") }
+            HorizontalDivider()
+            Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(title, style = MaterialTheme.typography.headlineMedium, color = ForkCyan)
+                content()
+            }
         }
     }
 }
