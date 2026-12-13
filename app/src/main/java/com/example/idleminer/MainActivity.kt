@@ -499,6 +499,7 @@ fun UpgradeItem(
     onBuy: () -> Unit,
 ) {
     val progress = milestoneProgress(upgrade.count)
+    val goalMultiplier = if (progress.next > upgrade.count) formatBig(milestoneMultiplier(progress.next)) else null
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -510,7 +511,8 @@ fun UpgradeItem(
                     (if (canAfford) "affordable" else "locked") +
                     ", cost ${displayRate(cost)}, owned ${upgrade.count}, " +
                     (maxQuantity?.let { "Max quantity $it, " } ?: "") +
-                    "${upgrade.count}/${progress.next}, next x${progress.factor}, multiplier x${formatBig(milestoneMultiplier(upgrade.count))}"
+                    (goalMultiplier?.let { "${upgrade.count}/${progress.next}, x$it at goal, " } ?: "") +
+                    "current multiplier x${formatBig(milestoneMultiplier(upgrade.count))}"
             }
             .padding(16.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -521,10 +523,12 @@ fun UpgradeItem(
             Text(if (upgrade.count == 0) "Not yet trained" else "+${displayRate(ownedRate)} Tokens/sec",
                 color = LabMuted, fontSize = 12.sp)
             Text("Owned: ${upgrade.count}", color = NeonGreen, fontSize = 12.sp)
-            Text("${upgrade.count}/${progress.next} · next ×${progress.factor}", color = ForkCyan, fontSize = 12.sp)
-            LinearProgressIndicator(progress = { (upgrade.count - progress.previous).toFloat() / (progress.next - progress.previous) },
-                modifier = Modifier.fillMaxWidth().widthIn(max = 200.dp).testTag("milestone.${upgrade.id}"),
-                color = ForkCyan)
+            if (goalMultiplier != null) {
+                Text("${upgrade.count}/${progress.next} · ×$goalMultiplier at goal", color = ForkCyan, fontSize = 12.sp)
+                LinearProgressIndicator(progress = { (upgrade.count - progress.previous).toFloat() / (progress.next - progress.previous) },
+                    modifier = Modifier.fillMaxWidth().widthIn(max = 200.dp).testTag("milestone.${upgrade.id}"),
+                    color = ForkCyan)
+            }
         }
 
         Text(

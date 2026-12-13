@@ -88,7 +88,8 @@ internal fun PromptReactor(perPrompt: Big, onPrompt: () -> Big) {
         }
         Box(Modifier.heightIn(min = 30.dp), contentAlignment = Alignment.Center) {
             if (receipt.signum() > 0) {
-                Text("+${exactTokens(receipt)} Tokens", color = NeonGreen, fontWeight = FontWeight.Bold,
+                val unit = if (receipt.compareTo(big(1)) == 0) "Token" else "Tokens"
+                Text("+${exactTokens(receipt)} $unit", color = NeonGreen, fontWeight = FontWeight.Bold,
                     modifier = Modifier.testTag("promptReceipt"))
             } else {
                 Text("+${displayRate(perPrompt)} per Prompt", color = LabMuted)
@@ -292,7 +293,8 @@ internal fun WelcomeCard(report: WelcomeBack, onDismiss: () -> Unit, onShowModel
     LabCard("Welcome back", Modifier.testTag("welcomeBack")) {
         Text("You earned ${exactTokens(report.earned)} Tokens while away. They’re already in your lab.")
         report.target?.let { (model, milestone) ->
-            Text("${model.name}: ${model.count} / ${milestone.next} toward ×${milestone.factor} production.")
+            val multiplier = formatBig(milestoneMultiplier(milestone.next))
+            Text("${model.name}: ${model.count} / ${milestone.next} for ×$multiplier model production.")
             OutlinedButton(onClick = { onShowModel(model.id) }) { Text("Show model") }
         }
         TextButton(onClick = onDismiss) { Text("Dismiss") }

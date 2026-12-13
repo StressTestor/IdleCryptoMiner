@@ -84,6 +84,18 @@ class RoadmapUiTest {
             ui.onNodeWithText("Lab bulletin: GPUs request a corner office").assertIsDisplayed()
             ui.onNodeWithText("ChatGTP-2 · 10 owned · ×2 production").assertIsDisplayed()
             ui.onNodeWithText("+1.1 Tokens/sec").assertIsDisplayed()
+            ui.onNodeWithText("10/25 · ×4 at goal").performScrollTo().assertIsDisplayed()
+            ui.onNodeWithText("15 more for ×4 model production").performScrollTo().assertIsDisplayed()
+        }
+    }
+
+    @Test fun onePromptUsesSingularAndHypeShowsAnExplicitActiveState() {
+        seed(tokens = "0")
+        withGame {
+            ui.onNodeWithTag("promptReactor").performTouchInput { click() }
+            ui.onNodeWithTag("promptReceipt").assertTextEquals("+1 Token")
+            ui.onNodeWithText("HYPE CYCLE (2x FOR 5 MIN)").performScrollTo().performClick()
+            ui.onNodeWithText("HYPE CYCLE ACTIVE:", substring = true).assertIsDisplayed().assertIsNotEnabled()
         }
     }
 
